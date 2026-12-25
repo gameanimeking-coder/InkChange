@@ -33,7 +33,15 @@ Ink, because most manga is drawn with it. Change, because the words are changed 
 - Uses its own AI on your PC, or one you choose: OpenAI, Claude, Gemini, DeepSeek, LM Studio, Ollama and others.
 - Seven themes, light and dark; it follows the scaling of Windows.
 
-![The start window](docs/page/window_start.png)
+| Drop a book in | Sit back |
+|---|---|
+| ![The start window: Drop Your Manga Here](docs/page/window_start.png) | ![A running translation with bar, time left, Pause and Stop](docs/page/window_running.png) |
+| **Compare the pages** | **The same in a light theme** |
+| ![Original and translation side by side](docs/page/window_pages.png) | ![The same window in light colours](docs/page/window_light.png) |
+
+Everything else is in Options, out of the way until you want it:
+
+![The options for the lettering](docs/page/window_options.png)
 
 ## What we built ourselves
 
