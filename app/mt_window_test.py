@@ -382,7 +382,7 @@ def main():
         var.set(v)
     now = app._current_settings()
     same = [k for k in now if now[k] == before[k] and k not in ("theme", "theme_like_windows", "ui_scale", "dpi_scale", "translator", "output", "providers",
-                                                              "sec_per_page", "upscale_auto_default", "erase_margin_default", "tray_told", "show_log")]
+                                                              "sec_per_page", "upscale_auto_default", "erase_margin_default", "tray_told", "show_log", "output_out_of_cloud")]
     check("each change is saved", not same, same)
     app.add([red])
     job = app._job(app.items, out, False)
@@ -476,6 +476,30 @@ def main():
     check("half of the pages done: the reading is behind it too", 30 < Q.left(100) < 45, Q.left(100))
     check("times are said plainly", [M.spoken(s) for s in (20, 65, 34 * 60, 3600, 5000)] == ["less than a minute", "1 minute", "34 minutes", "1 hour", "1 hour 25 min"],
           [M.spoken(s) for s in (20, 65, 34 * 60, 3600, 5000)])
+
+    print("\nwhere pages go, and which one is shown")
+    cloud, mine = os.path.join(T, "OneDrive", "Documents", "InkChange"), os.path.join(T, "mine")
+    os.makedirs(cloud), os.makedirs(mine)
+    G.mt_home.BEFORE = cloud
+    check("what 1.0.0 set by itself in OneDrive is left once", fresh(output=cloud).out_var.get() == G.DEFAULT_OUTPUT)
+    check("...that is remembered", app._current_settings().get("output_out_of_cloud") is True)
+    check("chosen after that, it stays", fresh(output=cloud, output_out_of_cloud=True).out_var.get() == cloud)
+    check("a folder of one's own stays", fresh(output=mine).out_var.get() == mine)
+    G.mt_home.BEFORE = None
+    app = fresh()
+    app.add([red, blue])
+    flat = [p for b in app.books for p in b.pages]
+    app.run = {"books": list(app.books), "progress": M.Progress([len(b.pages) for b in app.books]), "began": time.time(), "book": 0, "what": "", "picture": None}
+    app.mode = "running"
+    n = len(app.books[0].pages)
+    app._on_reading("finding the text", n, n)
+    was = app.run["picture"]
+    app._on_translating()
+    check("while a page is translated that page is shown, not the last one read", was == flat[n - 1] and app.run["picture"] == flat[0], (was, app.run["picture"]))
+    app._on_pages(1, "new.png")
+    app._on_translating()
+    check("...then the newest finished one", app.run["picture"] == "new.png")
+    app.run, app.mode = {}, "ready"
 
     print("\nupdates")
     app = fresh()

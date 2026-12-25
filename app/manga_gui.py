@@ -667,7 +667,13 @@ class App(mt_screens.Screens):
         get = self.settings.get
         self.translator_var = tk.StringVar(value=self._choice("translator", self._translator_choices(), 0))
         self.lang_var = tk.StringVar(value=self._choice("lang", LANGS, 0))
-        self.out_var = tk.StringVar(value=_load_output_path(get("output")))
+        # 1.0.0 saved to Documents by itself, also when that was in OneDrive: leave it once. Who
+        # chooses that folder after this keeps it
+        saved = get("output")
+        if (saved and mt_home.BEFORE and not get("output_out_of_cloud")
+                and os.path.normcase(os.path.normpath(saved)) == os.path.normcase(os.path.normpath(mt_home.BEFORE))):
+            saved = None
+        self.out_var = tk.StringVar(value=_load_output_path(saved))
         self.font_var = tk.StringVar(value=self._choice("font", fonts_here(), 0))
         # Our typesetter measures and fits by itself, so 100% is the size
         # that actually fits; this is for taste only.
@@ -1233,6 +1239,7 @@ class App(mt_screens.Screens):
             "theme": self.theme, "theme_like_windows": bool(self.settings.get("theme_like_windows")), "ui_scale": self.ui_scale, "dpi_scale": self.settings.get("dpi_scale"),
             "translator": self.translator_var.get(), "lang": self.lang_var.get(),
             "output": _store_output_path(self.out_var.get().strip()),
+            "output_out_of_cloud": True,
             "font": self.font_var.get(), "uppercase": bool(self.upper_var.get()),
             "font_min": self._num(self.fontmin_var, 16, int, 0, 200),
             "ts_scale": round(self._num(self.ts_scale, 1.0, float, 0.25, 4.0), 3),

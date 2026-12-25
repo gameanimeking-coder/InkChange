@@ -2,6 +2,7 @@
 
     python Tools/publish/publish.py "What is new"          quick update: new version, checks, push
     python Tools/publish/publish.py "What is new" --full   the same, and builds and uploads installer and zip
+    python Tools/publish/publish.py "What changed" --page  only the page on GitHub (README.md, docs/page): no new version
     python Tools/publish/publish.py --dry                  only shows what would go out
     python Tools/publish/publish.py --manifest             writes app/manifest.json for a package
 
@@ -119,7 +120,7 @@ def copy_out():
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("notes", nargs="?", default="")
-    for o in ("--full", "--dry", "--manifest", "--same-version", "--no-tests"):
+    for o in ("--full", "--dry", "--manifest", "--same-version", "--no-tests", "--page"):
         a.add_argument(o, action="store_true")
     a = a.parse_args()
     if a.manifest:
@@ -142,6 +143,17 @@ def main():
     mail = run(["git", "config", "user.email"], PUBLIC, quiet=True)
     if not mail.endswith("@users.noreply.github.com"):
         stop("The public copy would show your e-mail address: git -C .public config user.email <number+name>@users.noreply.github.com")
+    if a.page:
+        run(["git", "pull", "-q", "--ff-only", "origin", "main"], PUBLIC)
+        for p in out:
+            if p == "README.md" or p.startswith("docs/page/"):
+                os.makedirs(os.path.dirname(os.path.join(PUBLIC, p)), exist_ok=True)
+                shutil.copyfile(os.path.join(ROOT, p), os.path.join(PUBLIC, p))
+        run(["git", "add", "-A"], PUBLIC)
+        run(["git", "commit", "-q", "-m", a.notes] + (["-m", os.environ["MT_COMMIT_END"]] if os.environ.get("MT_COMMIT_END") else []), PUBLIC)
+        run(["git", "push", "-q", "origin", "HEAD:main"], PUBLIC)
+        say("\nDONE: the page is new. The version stays %s, nobody is asked to update." % v["version"])
+        return
     tool = gh() if a.full else ""
     if a.full and subprocess.run([tool, "auth", "status"], capture_output=True).returncode:
         stop("Not signed in to GitHub. Once: gh auth login")

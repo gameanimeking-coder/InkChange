@@ -50,12 +50,15 @@ GOOD TO KNOW
   - Options, Window: colours, letter size, and whether the app goes on
     beside the clock when you close its window.
   - Everything but the translation by an AI in the cloud happens on your
-    PC. Your pages are sent nowhere.
+    PC. The app sends your pages nowhere. If you choose a "Save To"
+    folder in OneDrive, Google Drive or the like, that program will.
 
 
 WHERE THINGS ARE
 ----------------
-  Installed:  finished pages .... Documents\InkChange
+  Installed:  finished pages .... Documents\InkChange, or InkChange in
+                                  your own user folder when Documents
+                                  is in OneDrive
               settings, lists ... Options, About, "Your Settings"
   Unpacked:   finished pages .... output\
               settings, lists ... app\

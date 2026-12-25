@@ -3,7 +3,8 @@
 In its own folder, as long as it is a copy that somebody unpacked somewhere (it can then be moved
 with everything in it). Installed by the installer it may lie in C:\\Program Files, where Windows
 lets no program write: then settings, word lists and the cache go to the user's own folder
-(%LOCALAPPDATA%\\InkChange) and finished pages to Documents. The installer leaves the file
+(%LOCALAPPDATA%\\InkChange) and finished pages to Documents, or beside it when OneDrive has taken
+Documents over: finished pages must not go to a cloud by themselves. The installer leaves the file
 "installed.txt" beside the app folder; that is how the two are told apart.
 """
 from __future__ import annotations
@@ -34,10 +35,28 @@ def _documents():
     return os.path.join(os.path.expanduser("~"), "Documents")
 
 
+def in_onedrive(folder):
+    """Is it uploaded by OneDrive? Windows often puts Documents there without asking."""
+    here = os.path.normcase(os.path.abspath(folder))
+    for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        top = os.environ.get(name)
+        if top and (here + os.sep).startswith(os.path.normcase(os.path.abspath(top)).rstrip(os.sep) + os.sep):
+            return True
+    return any(part.startswith("onedrive") for part in here.lower().replace("/", os.sep).split(os.sep))
+
+
+def pages_folder(documents, home=None):
+    """Where finished pages go unless the user says otherwise."""
+    return os.path.join((home or os.path.expanduser("~")) if in_onedrive(documents) else documents, "InkChange")
+
+
+BEFORE = None                                        # where 1.0.0 saved, if that was in OneDrive
 if INSTALLED or os.environ.get("MT_DATA"):
     DATA = os.environ.get("MT_DATA") or os.path.join(
         os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local"), "InkChange")
-    PRIVATE, SHELF, OUTPUT = DATA, DATA, os.path.join(_documents(), "InkChange")
+    PRIVATE, SHELF, OUTPUT = DATA, DATA, pages_folder(_documents())
+    if in_onedrive(_documents()):
+        BEFORE = os.path.join(_documents(), "InkChange")
     os.makedirs(DATA, exist_ok=True)
 else:
     DATA = ROOT

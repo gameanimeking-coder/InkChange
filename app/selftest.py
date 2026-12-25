@@ -1658,6 +1658,18 @@ def test_installer():
     chk("Python looks at the source, not at old prepared files", not stale, str(stale[:4]))
     import mt_home
     chk("here everything stays in the app's own folder", mt_home.INSTALLED or os.environ.get("MT_DATA") or mt_home.PRIVATE == HERE)
+    old = {n: os.environ.pop(n, None) for n in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")}
+    try:
+        there = mt_home.pages_folder
+        chk("finished pages go to Documents", there(r"C:\Users\you\Documents", r"C:\Users\you") == r"C:\Users\you\Documents\InkChange")
+        chk("...but not into OneDrive", there(r"C:\Users\you\OneDrive\Documents", r"C:\Users\you") == r"C:\Users\you\InkChange"
+            and there(r"C:\Users\you\OneDrive - Work\Dokumente", r"C:\Users\you") == r"C:\Users\you\InkChange")
+        os.environ["OneDrive"] = r"D:\Cloud"
+        chk("...wherever it lies", there(r"d:\cloud\Documents", r"C:\Users\you") == r"C:\Users\you\InkChange"
+            and there(r"D:\Cloudy\Documents", r"C:\Users\you") == r"D:\Cloudy\Documents\InkChange")
+    finally:
+        os.environ.pop("OneDrive", None)
+        os.environ.update({n: v for n, v in old.items() if v is not None})
 
 
 def main():

@@ -1484,6 +1484,10 @@ class Screens:
             r["translating"] = (time.time(), r["progress"].done)
         if "progress" in r and r["progress"].done < r["progress"].total:
             r["what"] = "Translating Page %d of %d" % (r["progress"].done + 1, r["progress"].total)
+            pages = [p for b in r["books"] for p in b.pages]
+            if r.get("reading") and r["progress"].done < len(pages) and r.get("picture") != pages[r["progress"].done]:
+                r["picture"] = pages[r["progress"].done]     # not the last one that was read
+                self._live_picture()
 
     def _on_done(self, end):
         self.busy = False
