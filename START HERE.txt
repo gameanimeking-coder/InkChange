@@ -1,0 +1,72 @@
+==============================================================
+  INKCHANGE
+  Translates manga on YOUR PC. Free and open source.
+  Ink, because most manga is drawn with it. Change, because the
+  words are changed into another language.
+==============================================================
+
+HOW TO USE IT
+-------------
+  1. Open the app. (Without the installer: double-click
+     "InkChange.bat".)
+  2. Drop your manga into the window: a folder, a zip or cbz file,
+     or some pictures. Several books at once are fine.
+  3. Choose the language and click Translate.
+  4. Sit back. The bar and the timer say how far it is.
+
+  Each book gets a folder of its own under "Save To". Nothing that is
+  finished is ever overwritten or deleted.
+
+  Pause ....... finishes the page in work and frees the graphics card.
+                Change what you like, then Continue: it counts for the
+                pages still to come.
+  Stop ........ ends it. The finished pages are saved.
+  Pages ....... the original and the translation side by side.
+  Options ..... everything else. Most people never need it.
+                "Translate Page" there puts the parts you use often
+                right beside the progress bar.
+
+
+THE TRANSLATOR
+--------------
+  Built-in AI ... works offline, no account, no limits. It needs one
+                  download of 5.4 GB: the installer does it if you tick
+                  it, else the app asks the first time. It uses about
+                  3.5 GB of graphics memory while it translates.
+  Other AIs ..... Options, Translator, AI Setup. In the cloud with your
+                  own key (OpenAI, Claude, Gemini, Grok, DeepSeek and
+                  others) or a program on this PC (LM Studio, Ollama
+                  and others).
+
+
+GOOD TO KNOW
+------------
+  - It needs a graphics card with Vulkan: nearly every one from the
+    last ten years, AMD, NVIDIA or Intel.
+  - The first half of the time the book is only read, so that names and
+    words are the same on every page. Translating the same book once
+    more takes about half as long.
+  - Options, Speed: a PC with enough memory can use full power.
+  - Options, Window: colours, letter size, and whether the app goes on
+    beside the clock when you close its window.
+  - Everything but the translation by an AI in the cloud happens on your
+    PC. Your pages are sent nowhere.
+
+
+WHERE THINGS ARE
+----------------
+  Installed:  finished pages .... Documents\InkChange
+              settings, lists ... Options, About, "Your Settings"
+  Unpacked:   finished pages .... output\
+              settings, lists ... app\
+              Tools\ ............ backup, a portable copy, the installer,
+                                  a launcher that shows start-up errors
+
+  The settings hold your keys for other AIs, if you use any: do not
+  share that file.
+
+
+LICENCE
+-------
+  GNU AGPL 3.0, see LICENSE. The models, fonts and other parts and their
+  licences: THIRD-PARTY.md.

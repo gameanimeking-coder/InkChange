@@ -1,0 +1,10 @@
+{
+  "filter_text": "(?i)(unauthorized reproduction|reproduction prohibited|ai[\\s-]*learning|learning prohibited|無断転載|転載禁止|複製禁止|学習禁止|無断)",
+  "render": {
+    "renderer": "manga2eng"
+  },
+  "translator": {
+    "translator": "builtin",
+    "target_lang": "ENG"
+  }
+}

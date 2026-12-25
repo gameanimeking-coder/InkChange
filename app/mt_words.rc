@@ -1,0 +1,4 @@
+node-format-mt = %pc,
+unk-format-mt = %pc,
+eos-format-mt = %pc
+bos-format-mt =

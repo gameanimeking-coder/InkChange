@@ -1,0 +1,46 @@
+# Manga Translator — local state, secrets, large binaries, and scratch outputs
+
+# Secrets & user settings (API keys live in gui_settings.json)
+app/gui_settings.json
+app/_gui_config.json
+app/_gpt_config.json
+
+# Generated runtime / scratch state
+app/_manual/
+app/_preview_out/
+app/_timings.log
+app/_perf.json
+app/glossary*.txt
+app/parity/out/
+app/replay_page*.png
+gui_error.log
+output/
+pages/
+result/
+cache/
+
+# Large binaries, runtimes, and models
+models/
+app/models/
+runtime/
+venv/
+
+# Old backups and comparisons, only on this PC
+Tools/old/
+
+# Python cache & editor noise
+__pycache__/
+*.py[cod]
+# ...but these belong to the app (heart detection)
+!app/thinning/*.pyd
+.pytest_cache/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+
+# publishing: the public copy, and what must never go out
+.public/
+Tools/publish/private.txt
+app/manifest.json

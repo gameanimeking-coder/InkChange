@@ -1,0 +1,115 @@
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="app/look/logo_dark.png"><img src="app/look/logo_light.png" alt="InkChange" width="360"></picture></p>
+
+<p align="center"><b>Translates manga on your own PC. Drop a book in, click Translate, sit back.</b><br>
+Ink, because most manga is drawn with it. Change, because the words are changed into another language.</p>
+
+<p align="center"><a href="https://github.com/gameanimeking-coder/InkChange/releases/latest"><b>Download for Windows</b></a> · free and open source · offline, no account, no limits</p>
+
+| Before | After |
+|---|---|
+| ![A Japanese manga page about a cat](docs/page/cat_before.png) | ![The same page in English](docs/page/cat_after.png) |
+
+<sub>Straight from the app, not touched up, but a kind example. The page was drawn by code and is easier than a real one. The first sentence was reworded, because a stray mark stayed under the first version. A second page came out worse: [see below](#what-still-goes-wrong).</sub>
+
+## Download
+
+| | For whom |
+|---|---|
+| **InkChange.Setup.exe** (1.2 GB) | Installs the app, with shortcuts if you like. Tick the box and it fetches the translator too. |
+| **InkChange.Portable.zip** (1.3 GB) | Unpack it anywhere and open `InkChange.bat`. Nothing is installed. |
+
+- Windows may say "Windows protected your PC", because the app is not signed (a signature costs money every year). Click **More info**, then **Run anyway**. The SHA-256 of both files stands beside the download.
+- The built-in translator is one more download of 5.4 GB, once. After that no internet is needed.
+- It needs Windows 10 or 11 and a graphics card with Vulkan: AMD, NVIDIA or Intel. It has been tried on one PC so far, with a Radeon RX 6800 XT. If it does not run on yours, please [open an issue](https://github.com/gameanimeking-coder/InkChange/issues).
+- **Updates take seconds.** The app tells you when there is a new version and fetches only the files that changed.
+
+## What it does
+
+- Takes folders, zip and cbz files or single pictures, several books at once.
+- Reads the **whole book first**, remembers its names and words, and only then translates.
+- Takes the Japanese out, repairs the drawing under it, and letters the new words into the bubbles.
+- Finds the names of websites stamped on the pages and removes them. A few tiny dots can be left.
+- Pause, change an option, go on. Fix any wording by hand.
+- Uses its own AI on your PC, or one you choose: OpenAI, Claude, Gemini, DeepSeek, LM Studio, Ollama and others.
+- Seven themes, light and dark; it follows the scaling of Windows.
+
+![The start window](docs/page/window_start.png)
+
+## What we built ourselves
+
+About 35,000 lines of Python. No PyTorch, no CUDA, no ROCm: all models run through Vulkan.
+
+| Part | What it does |
+|---|---|
+| **InkChange Engine** | Runs the book from the first look to the finished page. Its memory of the book never reaches the next one. |
+| **InkChange Lines** | Finds panels, and helps two trained models to find bubbles, with straight lines. Plain code, nothing trained. |
+| **InkChange Lettering** | Fits the words into the real outline of a bubble, not into a box: splits, stacked letters, hearts, two texts in one bubble. |
+| **InkChange Clean** | Lays all pages of a book over each other. What is there every time is the website's stamp, to the pixel. |
+| **InkChange Font** | Our own comic font in four widths, Latin and Russian. Drawn by code. |
+| **Window, installer, updater** | Made for people who just want to read. The rest is in Options. |
+
+The models that read, erase and translate were made by others. All of them, with their licences, are in [THIRD-PARTY.md](THIRD-PARTY.md). Thank you.
+
+### InkChange Lines
+
+Put a point anywhere on the page and draw a straight line from it. It goes on until it meets something. Note the place, go on or bounce off like a ball, and do it again from thousands of points. Lines that run free from one edge of the page to the other lie outside the panels. A closed room with text in it is a bubble.
+
+The idea came from watching how a page is built, not from a paper. Lines like these are well known in other fields, though, and these are the closest relatives we found:
+
+- *Starburst* ([Li, Winfield, Parkhurst, 2005](https://ieeexplore.ieee.org/document/1565386)) sends rays out from a point to find the edge of the pupil in eye tracking, and starts again from what it hit.
+- *Ray features* ([Smith, Carleton, Lepetit, 2009](https://www.epfl.ch/labs/cvlab/wp-content/uploads/2018/08/SmithICCV09Detection.pdf)) measure how far it is to the nearest edge in each direction, to find cells under a microscope.
+- *A Robust Panel Extraction Method for Manga* ([Pang, Cao, Lau, Chan, 2014](https://www.cs.cityu.edu.hk/~rynson/papers/mm14a.pdf)) splits a manga page into panels along lines. We learned from it.
+
+## What still goes wrong
+
+This is version 1.0, made by one person with AI coding assistants, and tried on one PC. Expect faults. These are the ones we know:
+
+- **Crowded pages.** In books full of tiny bubbles about **one text in four** still has some flaw by our strict check: letters too small, too close to a line, or over the drawing. In a book with normal bubbles it is about one in twelve.
+- **Invented sentences.** An even pattern of dots can be taken for text. The AI then "reads" something that was never there:
+
+| Before | After: "NOW THAT YOU MENTION IT," comes from nowhere |
+|---|---|
+| ![A black cat on a dotted background](docs/page/fault_before.png) | ![The same with an invented sentence left of the cat](docs/page/fault_after.png) |
+
+- **Nicks and stray marks.** The outline of a bubble can lose a few pixels (above the "BUT" in the same picture). Now and then a small stroke of a letter is taken for a heart and stays in the bubble.
+- **Repairs you can see.** Strong dotted grey under a text can come out too dark or a little soft.
+- **Sounds** drawn into the artwork stay Japanese. That is on purpose, but it means a page is not fully translated.
+- **The translation itself.** The built-in AI is small. It gets jokes, and who is speaking, wrong. Do not take it for a professional translation. A big AI of your choice does better, but costs money and sends the text to its maker.
+- **Panels.** On pages without clear frames the reading order can be wrong.
+- **Not tried:** NVIDIA and Intel cards, Windows 10, and every manga that is not one of our four test books.
+
+**The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. The text finder and the reader come first, because the invented sentences start there. The stray marks and most of the small lettering are faults in our own code, and are ours to fix. This is a plan, not a promise.
+
+If a page comes out badly, [tell us](https://github.com/gameanimeking-coder/InkChange/issues). Say which page, but please do not upload whole books.
+
+## Numbers
+
+Please read these with care. They come from **our own tests with our own checking program**, on four books by four artists (462 pages) that we also used while building the app. They are good for comparing two versions of InkChange. They are no independent test, they say nothing about other translators, and on your manga the result may be worse. The books are not part of this project.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_lines_dark.svg"><img src="docs/page/chart_lines_light.svg" alt="InkChange Lines against a trained model: erasing 99.4 and 99.5, 99.6 and 99.6, 97.7 and 97.4 percent; lettering 75.7 and 76.1, 91.9 and 92.1, 74.6 and 74.5 percent"></picture>
+
+This is a draw, not a win. Our plain code took the place of one trained model, the one for panels, whose licence did not fit a free app. It does as well, never more than 0.4 points apart. Finding text, checking bubbles, reading, erasing and translating are still done by trained models that others made. Books 1 and 3 have tiny, crowded bubbles; that is where the lettering is weakest.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_better_dark.svg"><img src="docs/page/chart_better_light.svg" alt="Bubble outlines within one pixel: 26 to 30 percent before, 94 to 96 now. Fine detail kept: 62 to 88, 65 to 88 and 58 to 87 percent"></picture>
+
+"Before" is our own older version, not another program. Outlines: 24 pages of two books. Fine detail: nine pages, holes cut into artwork without text, compared with the real artwork.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_time_dark.svg"><img src="docs/page/chart_time_light.svg" alt="13.5 seconds a page with little text, 23.6 with dense text"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_again_dark.svg"><img src="docs/page/chart_again_light.svg" alt="Six pages: 121 seconds the first time, 64 the second"></picture>
+
+| Also measured | |
+|---|---|
+| Whole book of 188 pages drawn again from nothing but the lines | 181 pages at least 99.5% the same |
+| Website stamps in that book | both stamps found on all pages; no false alarm in the three books without stamps. It is the only book with stamps we have tried |
+| Bubbles, 185 on 25 pages counted by eye | missed 27 before, 3 now; wrong 5 before, 0 now. The finder was tuned on these pages |
+| Meaning of the built-in AI, 151 lines | about 96% right, judged by another AI, not by a translator |
+| Checks before every release | more than 1,000 small automatic ones. They catch what broke before, not what nobody has thought of |
+
+## Building it
+
+[docs/DEVELOPERS.txt](docs/DEVELOPERS.txt) explains the code. The models and Python are not in this repository but in the portable zip: unpack that and put the code over it. `Tools\Make Installer.bat` and `Tools\Make Portable Version.bat` make the packages, `python selftest.py` in `app` checks everything.
+
+## Licence
+
+[GNU AGPL 3.0](LICENSE). The font is under the SIL Open Font License 1.1. Please translate only what you are allowed to, and buy the books you love.

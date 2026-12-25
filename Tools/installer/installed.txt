@@ -1,0 +1,2 @@
+This file tells the app that it was installed: settings and word lists are kept in the
+user folder (AppData\Local), finished pages in Documents. See app\mt_home.py.

@@ -1,0 +1,145 @@
+INKCHANGE - NOTES FOR WHOEVER EDITS THIS NEXT
+====================================================
+Copyright (c) 2026 InkChange contributors. 
+Licence: GNU AGPL 3.0 or later, see LICENSE. The font InkChange: SIL Open
+Font License 1.1.
+Third-party models have their own licences: the bubble outline model
+(kitsumed) is GPL-3.0; full texts in LICENSE and licenses\. The panels are
+found by our own code (app\mtengine\ours.py), no model.
+
+Read this first, then "ROADMAP - resume here.txt" (what is done, what is
+next, and WHY things are the way they are), then the newest
+"changes\CHANGES <date>.txt" (exactly what changed last).
+
+
+WHAT THIS IS
+------------
+A Windows desktop app that translates manga pages (Japanese -> English by
+default). GUI, engine and lettering are our own code. Every AI model is
+ONNX and runs on the GPU through Vulkan; there is no PyTorch.
+
+   page -> [app\mtengine: detect -> read -> group/order -> translate
+            -> mask -> inpaint] -> [mt_typeset: letter] -> output\
+
+
+FOLDER LAYOUT
+-------------
+InkChange.bat        starts app\manga_gui.py with venv\
+                            (pythonw, no console)
+translate.bat               old command-line runner for pages\
+START HERE.txt              user guide
+docs\                       this file, the plan and history (ROADMAP),
+                            the engine report
+docs\changes\               CHANGES <date>.txt, the change logs
+Tools\dev\                  model converters, trials
+Tools\old\                  old backups, only on the author's PC
+Tools\                      .bat helpers: backup, portable build,
+                            reinstall packages, cleanup
+output\                     finished pages (default save location)
+pages\                      input folder for translate.bat
+
+app\                        OUR CODE - edit here
+  manga_gui.py              Tkinter GUI. Builds the engine config
+                            (_gui_config.json, _gpt_config.json), sets
+                            env vars (_build_env), runs the engine as a
+                            subprocess, copies results to output\.
+  mt_typeset.py             our lettering engine (balloon measurement,
+                            fitting, containment, drawing). Pure
+                            Python + PIL + numpy, no ML.
+  mt_speed.py               skips debug images the app never keeps.
+  mtengine\                 OUR ENGINE (python -m mtengine local -i ...)
+    run.py                    the page loop and command line
+    detect.py  read.py        text lines; Baberu OCR + colours
+    group.py  merge.py        lines -> speeches, filters, reading order
+    panels.py                 the page's panels
+    translate.py              custom_openai / gemini / builtin
+    builtin.py                the built-in AI (llama.cpp, runtime\llama)
+    mask.py  inpaint.py       what to erase; manga LaMa
+    outline.py                finds the outline of letters drawn on the artwork
+    digits.py                 puts back zeros the reader drops from a squeezed 1000
+    SPEC_*.md                 how each stage behaves, constants included
+  mt_vulkan.py              opens every model on the GPU
+  mt_perf.py                baseline / full power: the check, the limits
+  mt_hardware.py            reads graphics memory, RAM, disk (read-only)
+  mt_bubbles.py             the real speech bubbles
+  mt_baberu.py mt_colours.py mt_context.py   OCR, colours, names
+  mt_words.py               a misread letter that makes no Japanese word is put right
+  mt_say.py                 replies, laughs, drawn sounds, stammers, sayings; no Japanese in Latin letters
+  parity\                   checks on real pages, any manga (parity\README.txt)
+  requirements.txt wheels\   packages of the venv
+  convert_*.py              how the ONNX models were made (these need
+                            PyTorch: run them in a separate environment)
+  mt_typeset_replay.py      re-letters a real past run offline (no GPU).
+  mt_typeset_stress.py      14 varied synthetic pages, checks invariants.
+  gui_wiring_test.py        GUI settings -> typesetter wiring checks.
+  selftest.py               RUN THIS AFTER ANY CHANGE (see Testing).
+  gui_settings.json         user settings incl. API KEYS - never share.
+  _gui_config.json          generated engine config (overwritten per run)
+  _gpt_config.json          generated prompt/temperature config
+  _manual\                  last batch's erased pages + regions, used
+                            by Tools > Manual translation
+  _timings.log              per-page stage timings (speed decisions)
+
+models\  fonts\  venv\  runtime\  result\   see START HERE.txt
+
+
+SETTINGS
+--------
+The GUI writes _gui_config.json and starts the engine as a subprocess with
+environment variables from manga_gui._build_env():
+  MT_GPU_BACKEND, MT_RESULT_DIR, MT_TS_*, MT_FILL, MT_LOSSLESS_WEBP,
+  MT_KEEP_ORIGINAL, CUSTOM_OPENAI_*, GEMINI_*, MT_PERF (force a mode),
+  MT_STOP_FILE (the engine stops cleanly when this file appears)
+It reads the engine's log lines for progress, timings and failed pages
+("Translating:", "Running ...", "Page failed:") - keep those texts.
+Manual translation calls mt_typeset.render_regions() directly with
+App._typeset_opts() - the SAME options, from the same function.
+
+
+RULES THAT HAVE BEEN LEARNED THE HARD WAY
+-----------------------------------------
+1. Check the OUTPUT, not the estimate. Text staying inside bubbles is a
+   guarantee made on the drawn block (containment_box / contain_block /
+   place_block), not on balloon detection, which is often wrong.
+2. Test what is actually drawn. typeset_page(report=[]) returns the final
+   layout; never re-implement the layout in a test (that once hid real
+   mid-word breaks).
+3. Do not tune against one page. Use the replay tool on several real runs
+   and check the numbers, not just the picture.
+4. ctypes on 64-bit Windows: always set argtypes/restype. A missing
+   argtypes silently broke DPI awareness for weeks.
+5. Anything the user cannot see in the GUI must not change the result.
+6. Never drop text silently: a page or line that fails stays as drawn and
+   is reported.
+7. Keep the console encoding in mind: the Windows console is cp1252;
+   printing Japanese there can raise - use mt_typeset._say().
+8. After any change, update CHANGES <date>.txt: which function, what it
+   did before, what it does now, and why.
+
+
+TESTING
+-------
+From the app\ folder:
+    ..\venv\Scripts\python.exe selftest.py
+It runs every suite (typesetter unit checks, stress pages, GUI wiring,
+speed) plus settings round-trips and engine checks, and must end in
+"ALL GOOD". Individual suites:
+    python mt_typeset.py          python mt_typeset_stress.py
+    python gui_wiring_test.py     python mt_speed.py
+Offline check of lettering on a REAL past run (no GPU needed):
+    python mt_typeset_replay.py --list
+    python mt_typeset_replay.py --log <log file name>
+
+
+Real pages (app\parity, GPU needed): fake_llm.py stands in for the
+translator, modes.py compares baseline and full, test_translate.py checks awkward
+model replies, gui_run.py runs the GUI's own worker.
+The original comparison with the old engine (2026-12-21) is described in
+"ENGINE REPORT 2026-12-20.md".
+
+
+ENVIRONMENT
+-----------
+Python 3.12 (runtime\python), venv\ with app\requirements.txt. Works on any
+Vulkan graphics card. Backups of the pre-switch scripts are in
+Tools\old\backup-before-own-engine (2026-12-21).

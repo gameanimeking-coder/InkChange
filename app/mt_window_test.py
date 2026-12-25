@@ -1,0 +1,570 @@
+"""The real window, every button and switch pressed, and whole runs with a stand-in for the engine.
+
+Nothing is shown, no model is loaded, and settings, output and lists go to a temporary folder. Written
+because parts of the old window worked only sometimes (user, 2026-12-26).
+"""
+import gc
+import json
+import os
+import sys
+import tempfile
+import time
+import tkinter as tk
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mt_look as L
+import mt_screens as M
+import manga_gui as G
+from PIL import Image
+
+T = tempfile.mkdtemp(prefix="mt_window_")
+ok = True
+
+
+def check(name, cond, more=""):
+    global ok
+    ok = ok and bool(cond)
+    print(("  PASS  " if cond else "  FAIL  ") + name + ("" if cond or not more else "  -> %s" % (more,)))
+
+
+def book(name, n, size=(60, 90), end="jpg"):
+    d = os.path.join(T, name)
+    os.makedirs(d, exist_ok=True)
+    for i in range(1, n + 1):
+        Image.new("RGB", size, (20 * i % 255, 90, 160)).save(os.path.join(d, "%02d.%s" % (i, end)))
+    return d
+
+
+# ---- nothing of the user's is touched -------------------------------------------------
+G.SETTINGS_FILE = os.path.join(T, "settings.json")
+G.DEFAULT_OUTPUT = os.path.join(T, "output")
+G.RESULT_DIR = os.path.join(T, "result")
+G.TIMINGS_PATH = os.path.join(T, "timings.log")
+REAL_APP, G.PRIVATE = G.APP_DIR, os.path.join(T, "app")
+os.makedirs(G.PRIVATE)
+asked, answer, opened = [], {"yes": True}, []
+for n in ("showinfo", "showerror", "showwarning"):
+    setattr(G.messagebox, n, lambda *a, _n=n, **k: asked.append((_n, a[1] if len(a) > 1 else "")))
+G.messagebox.askyesno = lambda *a, **k: (asked.append(("askyesno", a[1])), answer["yes"])[1]
+picked = {"dir": "", "files": ()}
+G.filedialog.askdirectory = lambda **k: picked["dir"]
+G.filedialog.askopenfilenames = lambda **k: picked["files"]
+os.startfile = lambda p: opened.append(p)
+
+gc.disable()
+errors = []
+tk.Tk.report_callback_exception = lambda self, *a: (errors.append(str(a[1])), traceback.print_exception(*a))
+root = (G.TkinterDnD.Tk if G._HAS_DND else tk.Tk)()
+root.withdraw()
+
+
+class Engine:
+    """Says and saves what the real engine would, for the pages it finds."""
+
+    def __init__(self):
+        self.fail, self.codes, self.seen, self.slow, self.before = set(), [0], [], 0.0, None
+
+    def __call__(self, cmd, cwd=None, quiet_label="", env=None):
+        app._failed_pages = set()
+        inputs = cmd[cmd.index("-i") + 1:cmd.index("-o") if "-o" in cmd else cmd.index("--config-file")]
+        code = self.codes.pop(0) if len(self.codes) > 1 else self.codes[0]
+        self.seen.append(dict(env))
+        n = 0
+        for d in inputs:
+            out = cmd[cmd.index("-o") + 1] if "-o" in cmd else d + "-translated"
+            pages = G.list_all_images([d])
+            for step in ("finding the text", "reading it", "joining the lines"):
+                for i in range(len(pages)):
+                    app.log_queue.put(("__READING__", step, i + 1, len(pages)))
+            app.log_queue.put(("__READ__",))
+            for p in pages:
+                if os.path.exists(app._stop_file):
+                    return 0
+                time.sleep(self.slow)
+                stem = os.path.splitext(os.path.basename(p))[0]
+                if stem in self.fail:
+                    app._failed_pages.add(stem)
+                    app._last_error = "the AI refused this page"
+                    continue
+                dst = os.path.join(out, os.path.basename(d) if "-o" in cmd else "", os.path.relpath(p, d))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if not os.path.exists(dst):
+                    Image.new("RGB", (60, 90), (1, 2, 3)).save(dst)
+                    n += 1
+                if code == 5 and n >= 2:
+                    return 5
+        return code
+
+
+def pump(until=None, most=15.0):
+    end = time.time() + most
+    while time.time() < end:
+        root.update()
+        if until is not None and until():
+            return True
+        time.sleep(0.005)
+    return until is None
+
+
+def fresh(**settings):
+    global app, engine
+    for w in root.winfo_children():
+        w.destroy()
+    with open(G.SETTINGS_FILE, "w", encoding="utf-8") as f:
+        json.dump(settings, f)
+    if "app" in globals():
+        check("no message was too much for the window", app.faults == 0, "".join(c for r in app._runs for c in r["chunks"] if "[window]" in c)[-400:])
+        app.log_queue = G.queue.Queue()                            # the old one's timers find nothing more
+    gc.collect()                                   # here, not in a worker: without mainloop each old Tk variable costs it a second
+    app = G.App(root)
+    engine = Engine()
+    app._run_and_stream = engine
+    app._builtin_ready = lambda key: True
+    pump(most=0.2)
+    return app
+
+
+def every(kind, w=None):
+    for c in (w or root).winfo_children():
+        if isinstance(c, kind):
+            yield c
+        yield from every(kind, c)
+
+
+def press(text, where=None):
+    for b in every(L.Button, where):
+        if b.text == text and b.winfo_manager():
+            b.invoke()
+            pump(most=0.05)
+            return True
+    return False
+
+
+def run(most=20.0):
+    app.translate_btn.invoke()
+    return pump(lambda: not app.busy and app.mode != "running", most)
+
+
+def files(d):
+    return sorted(os.path.relpath(os.path.join(r, f), d).replace("\\", "/") for r, _d, fs in os.walk(d) for f in fs)
+
+
+def main():
+    global app
+    red, blue = book("Red Moon", 6), book("Blue Sea", 4, end="png")
+    print("\nadding a manga")
+    app = fresh()
+    app.translate_btn.invoke()
+    check("Translate without a manga says what to do", "Add a manga first" in app.notice_lbl["text"] and not app.busy)
+    picked["dir"] = red
+    check("Choose a Folder", press("Choose a Folder") and app.mode == "ready" and [b.title for b in app.books] == ["Red Moon"])
+    app.add([red])
+    check("the same folder twice is one book", len(app.books) == 1)
+    import zipfile
+    z = os.path.join(T, "Green.zip")
+    with zipfile.ZipFile(z, "w") as f:
+        for i in (1, 2, 3):
+            f.write(os.path.join(blue, "%02d.png" % i), "Green/%02d.png" % i)
+    app.add([z])
+    pump(lambda: len(app.books) == 2)
+    check("a zip is a book of its own", [b.title for b in app.books] == ["Red Moon", "Green"], [b.title for b in app.books])
+    open(os.path.join(T, "x.rar"), "w").close()
+    open(os.path.join(T, "note.txt"), "w").close()
+    app.add([os.path.join(T, "x.rar"), os.path.join(T, "note.txt")])
+    check("what cannot be used is said on the screen", "x.rar" in app.notice_lbl["text"] and "note.txt" in app.notice_lbl["text"] and len(app.books) == 2)
+    app.remove_book(app.books[0])
+    check("x on a cover takes that book away", [b.title for b in app.books] == ["Green"])
+    picked["files"] = [os.path.join(blue, "0%d.png" % i) for i in (2, 1)]
+    app.add_images()
+    check("pictures can be added to it", sum(len(b.pages) for b in app.books) == 5)
+    app.remove_book(next(b for b in app.books if b.title == "Blue Sea"))
+    check("...and taken away again", len(app.books) == 1)
+    press("Remove All")
+    check("Remove All", app.mode == "empty" and not app.items and not app.orig_list)
+    app.on_drop(type("E", (), {"data": "{%s} {%s}" % (red, blue)}))
+    check("dropping two folders", len(app.books) == 2 and app.mode == "ready")
+
+    print("\na run")
+    done = run()
+    out = G.DEFAULT_OUTPUT
+    check("two books are translated, each into its own folder", done and files(out) == ["Blue Sea/%02d.png" % i for i in range(1, 5)]
+          + ["Red Moon/%02d.jpg" % i for i in range(1, 7)], files(out))
+    check("the last screen says so", app.mode == "finished" and app.end["title"] == "Finished" and "10 pages" in app.end["text"], app.end)
+    check("...and has no folder pop up by itself", not opened)
+    check("the bar was full", app.end["saved"] == 10)
+    check("each page knows its translation", all(os.path.basename(a) == os.path.basename(b) for a, b in app.pairs.items()) and len(app.pairs) == 10)
+    check("Open the Folder", press("Open the Folder") and opened[-1:] == [out], opened)
+    check("Look at the Pages", press("Look at the Pages") and app.place == "pages" and app.result_pil is not None)
+    app._nav(1)
+    check("Next shows the same page on both sides", app.orig_idx == 1 and app.pairs[app.current_preview_path].endswith("02.jpg"))
+    app._nav(-5)
+    check("Back stops at the first page", app.orig_idx == 0)
+    app.back_to_books()
+    run()
+    check("a second run does not touch the first", "Red Moon (2)/01.jpg" in files(out) and "Red Moon/01.jpg" in files(out))
+    app.clear_items()
+    app.add([blue])
+    run()
+    app.clear_items()
+    app.add([red])
+    run()
+    app.back_to_books()
+    run()
+    check("one book after the other: nothing is ever thrown away", len(files(out)) == 10 + 10 + 4 + 6 + 6 and not any("previous" in f for f in files(out)),
+          len(files(out)))
+
+    print("\nwhen something goes wrong")
+    app = fresh()
+    app.add([red])
+    engine.fail = {"03"}
+    run()
+    check("a page that fails: the others are saved, and it is said", app.end["saved"] == 5 and "Not All" in app.end["title"] and "refused" in app.end["text"], app.end)
+    engine.fail = {"%02d" % i for i in range(1, 7)}
+    app.back_to_books()
+    run()
+    check("no page at all: the reason stands there", app.end["title"] == "That Did Not Work" and "refused" in app.end["text"] and app.run["picture"] is None)
+    check("...with a way to the log", press("Show the Log") and app.option == "Log" and app.place == "options")
+    engine.fail, engine.codes = set(), [5, 5, 0]
+    app.back_to_books()
+    run(30)
+    check("a full graphics card: it goes on with less memory", app.end["saved"] == 6 and engine.seen[-1].get("MT_PERF") == "baseline")
+    check("...and keeps the wording of the pages before", "MT_TS_DUMP_GOES_ON" not in engine.seen[-3] and engine.seen[-1].get("MT_TS_DUMP_GOES_ON") == "1")
+    engine.codes, engine.slow = [0], 0.6
+    app.back_to_books()
+    app.translate_btn.invoke()
+    app.stop()                                                    # at once, while the pages are being prepared
+    check("Stop right after the start works", pump(lambda: not app.busy, 10) and app.end["title"] == "Stopped", app.end)
+    app.back_to_books()
+    app.translate_btn.invoke()
+    app.translate_btn.invoke()
+    pump(lambda: app.run["progress"].done >= 2, 10)
+    f = app.run["progress"].share()
+    app.add_folder()
+    check("adding while it runs is refused, and said", len(app.books) == 1 and "running" in app.notice_lbl["text"])
+    press("Stop")
+    check("Stop keeps the finished pages", pump(lambda: not app.busy, 10) and 2 <= app.end["saved"] < 6 and app.end["title"] == "Stopped", app.end)
+    check("the bar was between 45% and the end then", 0.45 < f < 1, f)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("something new")
+    app._run_and_stream, engine.slow = broken, 0.0
+    app.back_to_books()
+    run()
+    check("a fault nobody thought of is shown and the app goes on", app.end["title"] == "That Did Not Work" and "something new" in app.end["text"] and not app.busy)
+
+    print("\npause and continue")
+    app = fresh(sensitivity="Normal")
+    app.add([red])
+    engine.slow = 0.4
+    app.translate_btn.invoke()
+    pump(lambda: app.run["progress"].done >= 2, 10)
+    check("Pause", press("Pause") and pump(lambda: app.paused, 10) and app.live["what"]["text"] == "Paused" and app.busy)
+    pump(most=1.2)                                                 # the counter's last look
+    n, began = app.run["progress"].done, app.live["gone"]["text"]
+    pump(most=1.3)
+    check("nothing goes on while it is paused, the clock too", app.run["progress"].done == n and app.live["gone"]["text"] == began and app.proc is None)
+    app.ts_scale.set(1.4)
+    app.lang_var.set("French")
+    check("Continue", press("Continue") and pump(lambda: not app.busy, 15) and app.end["saved"] == 6, app.end)
+    a, b = engine.seen[-2:]
+    check("what was changed counts from there on", (a["MT_TS_SCALE"], b["MT_TS_SCALE"], b.get("MT_TS_DUMP_GOES_ON")) == ("1.000", "1.400", "1"))
+    with open(os.path.join(G.PRIVATE, "_gui_config.json"), encoding="utf-8") as f:
+        check("...the language as well", json.load(f)["translator"]["target_lang"] == "FRA")
+    app.back_to_books()
+    app.translate_btn.invoke()
+    pump(lambda: app.run["progress"].done >= 1, 10)
+    press("Pause"), pump(lambda: app.paused, 10)
+    check("Stop while it is paused saves the pages", press("Stop") and pump(lambda: not app.busy, 10) and app.end["title"] == "Stopped" and app.end["saved"] >= 1, app.end)
+    app.back_to_books()
+    app.translate_btn.invoke()
+    app.pause()
+    check("Pause at the very start", pump(lambda: app.paused, 10))
+    press("Continue")
+    check("...and on from there", pump(lambda: not app.busy, 15) and app.end["saved"] == 6)
+
+    print("\npanels on the Translate page")
+    app = fresh()
+    app.show_option("Translate Page")
+    for w in list(every(L.Switch, app.option_room)):
+        w.invoke()
+    app.go("translate")
+    heads = [w["text"] for w in every(tk.Label, app.scene) if w["text"] in app.PANELS and str(w["font"]) == "MTstrong"
+             and any(isinstance(x, L.Button) and x.text == "\u00d7" for x in w.master.winfo_children())]
+    check("each one switched on stands there", heads == list(app.PANELS), heads)
+    check("...with its controls", len(list(every((L.Pick, L.Slide, L.Switch), app.scene))) >= 14)
+    app.add([red])
+    engine.slow = 1.0
+    app.translate_btn.invoke()
+    pump(lambda: app.busy, 5)
+    app.log_queue.put(("__TRANSLATING__",))
+    app._log("[local] \u306f\u3044 => YES")
+    pump(lambda: app.run["progress"].done >= 3, 10)
+    check("they stay while it runs, with live numbers", app._details["pages"][0]["text"].endswith("of 6") and "seconds" in app._details["each"][0]["text"],
+          {k: [x["text"] for x in v] for k, v in app._details.items()})
+    check("Live Text", "YES" in app._said_views[-1].get("1.0", "end"))
+    pump(lambda: not app.busy)
+    app._hide_panel("Speed")
+    saved = app._current_settings()["panels"]
+    check("x takes one away, and that is remembered", "Speed" not in saved and len(saved) == 9)
+    app = fresh(panels=saved)
+    check("...at the next start too", [n for n in app.PANELS if app.panel_vars[n].get()] == saved)
+    app = fresh()
+    check("without a choice it is the simple page", not any(isinstance(w, L.Scroll) for w in app.scene.winfo_children()))
+
+    print("\nthe pages")
+    app = fresh()
+    app.add([red, blue])
+    app.look_at(app.orig_list[7])
+    check("a click on a cover opens that book", app.place == "pages" and app.book_var.get() == "Blue Sea")
+    dump = os.path.join(G.PRIVATE, "_manual")
+    press("Try This Page")
+    pump(lambda: not app.busy)
+    check("Try this page translates only that page", list(app.pairs) == [app.orig_list[7]] and app.result_pil is not None)
+    check("...and leaves the book's wording alone", engine.seen[-1]["MT_TS_DUMP"] == dump + "_one")
+    for v in M.VIEWS:
+        app.view_var.set(v)
+        app._show_page()
+    check("the three views", app._sides_for == M.VIEWS[2] and not app.result_canvas.winfo_manager())
+    app.view_var.set(M.BESIDE)
+    app.mark_watermark()
+    app.preview_off, app.preview_scale = (0, 0), 1.0
+    ev = lambda x, y: type("E", (), {"x": x, "y": y})             # noqa: E731
+    app._box_press(ev(40, 80)), app._box_move(ev(20, 50)), app._box_release(ev(10, 45))
+    check("a spot is marked, drawn in any direction", app.wm_box_frac and [round(v, 2) for v in app.wm_box_frac] == [0.17, 0.5, 0.67, 0.89], app.wm_box_frac)
+    app._mark_done()
+    app._box_press(ev(1, 1)), app._box_release(ev(30, 30))
+    check("afterwards a drag on the page changes nothing", round(app.wm_box_frac[1], 2) == 0.5 and app.option == "Watermark")
+    app.clear_items()
+    check("the next manga starts without the spot", app.wm_box_frac is None)
+
+    print("\nevery option")
+    pressed = 0
+    for s in app.SECTIONS:
+        app.show_option(s)
+        pump(most=0.03)
+        for w in list(every((L.Button, L.Pick, L.Switch, L.Slide), app.option_room)):
+            if not w.winfo_exists() or getattr(w, "text", "") in ("Mark the Spot\u2026", "AI Setup\u2026", "Open It", "Look for an Update"):
+                continue
+            if isinstance(w, L.Slide):
+                w._to(type("E", (), {"x": 9999})), w._to(type("E", (), {"x": 0})), w.event_generate("<Right>")
+            elif isinstance(w, L.Pick):
+                was = w.var.get()
+                w.invoke()
+                check_list = w.menu
+                if not check_list.winfo_exists() or len([r for r in check_list.rows if r]) != len(w.list()) + len(w.extra):
+                    errors.append("list of %s" % s)
+                check_list.event_generate("<Escape>") if s == "Window" else check_list.take(len(w.list()) - 1)
+                pump(most=0.02)
+                if check_list.winfo_exists():
+                    check_list.shut()
+                if s != "Window" and w.winfo_exists():
+                    if w.var.get() != w.list()[-1]:
+                        errors.append("choosing in %s" % s)
+                    w.var.set(was)
+            elif isinstance(w, L.Switch):
+                w.invoke(), w.invoke()
+            else:
+                w.invoke()
+            pressed += 1
+            pump(most=0.01)
+            for t in list(app.tabs.values()):
+                t.shut()
+            if app.place != "options":
+                app.go("options")
+    check("all of them pressed without an error (%d)" % pressed, not errors and pressed > 25, errors)
+    app.show_option("Lettering")
+    before = {k: v for k, v in app._current_settings().items()}
+    for var, v in ((app.ts_scale, 1.3), (app.fontmin_var, 20), (app.upper_var, False), (app.maskdil_var, 14), (app.lossless_var, False), (app.autowm_var, False),
+                   (app.steady_var, False), (app.sizepref_var, list(G.TEXT_SIZE_PREF)[2]), (app.sens_var, "Normal"), (app.pad_var, list(G.BOX_PADDING)[0]),
+                   (app.inpsize_var, "Balanced (1024)"), (app.lang_var, "French"), (app.gpu_var, False), (app.upscale_var, "Always 2x"),
+                   (app.font_var, "Comic Shanns 2"), (app.wm_fill_var, "White"), (app.tray_var, True), (app.panel_vars["Details"], True), (app.update_var, False)):
+        var.set(v)
+    now = app._current_settings()
+    same = [k for k in now if now[k] == before[k] and k not in ("theme", "theme_like_windows", "ui_scale", "dpi_scale", "translator", "output", "providers",
+                                                              "sec_per_page", "upscale_auto_default", "erase_margin_default", "tray_told", "show_log")]
+    check("each change is saved", not same, same)
+    app.add([red])
+    job = app._job(app.items, out, False)
+    with open(job["config"], encoding="utf-8") as f:
+        cfg = json.load(f)
+    e = job["env"]
+    check("...and reaches the engine", (e["MT_TS_SCALE"], e["MT_TS_MIN_FONT"], e["MT_TS_UPPER"], e["MT_TS_NOWM"], e.get("MT_LOSSLESS_WEBP"), e["MT_GPU_BACKEND"],
+                                      e["MT_TS_GROW"]) == ("1.300", "20", "0", "0", None, "cpu", "1.35") and cfg["mask_dilation_offset"] == 14
+          and cfg["translator"]["target_lang"] == "FRA" and cfg["detector"]["unclip_ratio"] == 2.3 and "text_threshold" not in cfg["detector"]
+          and cfg["inpainter"]["inpainting_size"] == 1024 and job["enlarge"] == 2 and "comic shanns 2.ttf" in job["extra"][2], (e["MT_TS_SCALE"], cfg, job["extra"]))
+    app._save_quietly()
+    saved = G.load_settings()
+    again = fresh(**saved)._current_settings()
+    check("a new start has all of it", again == now, [k for k in now if again.get(k) != now[k]])
+    old = fresh(theme="dark", skip_wm=True, wm_box=[0, 0, .5, .5], renderer="gone", ocr="gone", font="Anime Ace 3  (classic manga lettering)", opacity=0.97)
+    check("the font keeps being chosen under its new name", fresh(font="Inkbubble").font_var.get() == "InkChange")
+    check("settings of the old window do no harm", old.wm_box_frac is None and old.font_var.get() == list(G.FONT_CHOICES)[0] and old.theme == "dark")
+
+    print("\nthe tabs")
+    app.show_option("Words")
+    app._open_glossary()
+    app._open_glossary(pre=True)
+    app._open_glossary()
+    check("a tool opens once, as a tab", list(app.tabs) == ["names", "misread"] and app.place == "names")
+    txt = next(every(tk.Text, app.tabs["names"]))
+    txt.insert("end", "\nTakuya Takuya-kun\n")
+    next(b for b in every(G.ttk.Button, app.tabs["names"]) if b["text"] == "Save").invoke()
+    check("the word list is saved and used", "--post-dict" in app._cli_extras())
+    app.tabs["names"].shut()
+    check("closing a tab", list(app.tabs) == ["misread"] and app.place in ("options", "misread"))
+    app.tabs["misread"].shut()
+    app._open_ai_setup()
+    check("AI setup is a tab", "ai" in app.tabs and app.place == "ai")
+    app.tabs["ai"].shut()
+    app._open_performance()
+    app.tabs["speed"].shut()
+    app._open_manual()
+    check("wording without a translated manga: said, not an empty window", "Translate a manga first" in app.notice_lbl["text"] and not app.tabs)
+
+    # a page worded by hand takes the place of the finished page
+    app.add([red])
+    run()
+    page = app.pairs[app.orig_list[2]]
+    Image.new("RGB", (300, 400), "white").save(os.path.join(dump, "page01.png"))
+    with open(os.path.join(dump, "page01.json"), "w", encoding="utf-8") as f:
+        json.dump({"page": "page01.png", "name": "03", "regions": [{"box": [60, 60, 240, 200], "font_size": 24, "fg": [0, 0, 0], "bg": [255, 255, 255],
+                                                                 "japanese": "\u306f\u3044", "english": "YES"}]}, f)
+    size, count = Image.open(page).size, len(files(out))
+    app.look_at(app.orig_list[2])
+    sys.path.insert(0, REAL_APP)
+    app._open_manual()
+    entry = next(w for w in every(G.ttk.Entry, app.tabs["wording"]) if not isinstance(w, G.ttk.Combobox))
+    entry.delete(0, "end"), entry.insert(0, "NO WAY")
+    next(b for b in every(G.ttk.Button, app.tabs["wording"]) if b["text"] == "Save This Page").invoke()
+    pump(lambda: Image.open(page).size != size, 20)
+    check("your own wording goes into the finished page itself", Image.open(page).size == (300, 400) and len(files(out)) == count, (Image.open(page).size, page))
+    pump(most=0.3)
+    app.tabs["wording"].shut()
+
+    print("\nlooks")
+    for size in ("Small", "Extra large"):
+        for name in (*L.THEMES, L.LIKE_WINDOWS):
+            app.show_option("Window")
+            app.theme_var.set(name), app.uiscale_var.set(size)
+            app._restyle()
+            pump(most=0.05)
+            app.go("pages"), app.go("translate")
+    check("every theme in two letter sizes", not errors and app.ui_scale == "Extra large", errors)
+    for p in L.PALETTES.values():
+        low = [(a, b) for a, b in (("fg", "bg"), ("fg", "card"), ("fg", "entry"), ("fg", "panel"), ("fg", "sel"), ("muted", "bg"), ("muted", "card"), ("muted", "entry"),
+                                   ("on_accent", "accent"), ("on_accent", "hover"), ("accent", "bg"), ("bad", "bg"), ("log_fg", "log_bg")) if L.contrast(p[a], p[b]) < 4.5]
+        if low:
+            check("a theme can be read", False, low)
+    check("all words can be read in all themes (4.5 to 1 or better)", ok)
+
+    print("\nprogress and time")
+    P = M.Progress([100, 50])
+    seen = []
+    for n in range(0, 101, 10):
+        P.reading("finding the text", n, 100), seen.append(P.share())
+    P.book_read(), seen.append(P.share())
+    for n in range(0, 101, 20):
+        P.pages(n), seen.append(P.share())
+    P.again(), P.reading("finding the text", 1, 100), seen.append(P.share())
+    P.at = 1
+    P.reading("joining the lines", 50, 50), P.book_read(), P.pages(150), seen.append(P.share())
+    check("the bar only goes forward and ends at 100%", seen == sorted(seen) and abs(seen[-1] - 1) < 1e-9 and 0.29 < seen[11] < 0.31, seen)
+    Q = M.Progress([10])
+    check("no time is made up at the start", Q.left(5) is None)
+    Q.pages(5)
+    check("half of the pages done: the reading is behind it too", 30 < Q.left(100) < 45, Q.left(100))
+    check("times are said plainly", [M.spoken(s) for s in (20, 65, 34 * 60, 3600, 5000)] == ["less than a minute", "1 minute", "34 minutes", "1 hour", "1 hour 25 min"],
+          [M.spoken(s) for s in (20, 65, 34 * 60, 3600, 5000)])
+
+    print("\nupdates")
+    app = fresh()
+    U = M.mt_update
+    kept = {n: getattr(U, n) for n in ("look", "fetch", "start_helper", "source_folder", "result")}
+    news, helped = {"version": "9.0.0", "notes": "Better.", "full": False, "repo": "a/b", "manifest": {"files": {}}}, []
+    texts = lambda w: [x.cget("text") for x in every(tk.Label, w)] + [x.text for x in every(L.Button, w)]      # noqa: E731
+    U.look, U.source_folder, U.result = lambda *a: None, lambda *a: False, lambda *a: {"ok": True, "version": "1.2.3"}
+    app.show_option("About")
+    app.after_start()
+    pump(most=0.3)
+    check("after an update its number is said, and no newer one is claimed", "1.2.3" in app.notice_lbl.cget("text") and app.news is None)
+
+    def none(*_a):
+        raise U.UpdateProblem("GitHub could not be reached.")
+    U.look = none
+    app._ask_for_news(True)
+    pump(lambda: "reached" in app.update_lbl.cget("text"), 3)
+    check("asked for and no internet: said", "reached" in app.update_lbl.cget("text"))
+    U.look = lambda *a: news
+    app._ask_for_news()
+    pump(lambda: app.news, 3)
+    check("a newer version: a button on top and its notes", "Update Available" in texts(app.top) and "Better." in texts(app.option_room))
+    app.busy = True
+    app.update_now()
+    check("not while a translation runs", "running" in app.update_lbl.cget("text"))
+    app.busy, U.fetch = False, none
+    app.update_now()
+    pump(lambda: "reached" in app.update_lbl.cget("text"), 3)
+    check("a failed fetch is said and can be tried again", "reached" in app.update_lbl.cget("text") and app.update_btn["state"] != "disabled")
+    ended, U.fetch, U.start_helper = [], lambda n, s, progress: (progress(0, 2), ("stage", ["a", "b"]))[1], helped.append
+    app._end = lambda: ended.append(1)
+    app.update_now()
+    pump(lambda: ended, 3)
+    check("fetched: the helper is started, then the app ends", helped == ["stage"] and ended == [1], (helped, ended))
+    app.news = dict(news, full=True)
+    app.show_option("About")
+    check("a new model or package: the download page", "Open the Download Page" in texts(app.option_room))
+    for n, f in kept.items():
+        setattr(U, n, f)
+
+    print("\nclosing")
+    app = fresh(close_to_tray=True)
+
+    class Icon:
+        def __init__(self): self.shown, self.said = False, []
+        def show(self): self.shown = True; return True
+        def hide(self): self.shown = False
+        def says(self, _t): pass
+        def message(self, *a): self.said.append(a)
+        def close(self): self.shown = False
+    app.tray = Icon()
+    app.add([red])
+    engine.slow = 0.6
+    app.translate_btn.invoke()
+    app._on_close()
+    check("on: the close button hides it and the work goes on", app.busy and app.tray.shown and root.state() == "withdrawn")
+    pump(lambda: not app.busy)
+    check("...and it tells when it is done", app.end["saved"] == 6 and app.tray.said[-1][0] == "Finished", app.tray.said)
+    app.tray_var.set(False)
+    ended = []
+    app._leave_background, destroy = (lambda: ended.append(1)), root.destroy
+    root.destroy = lambda: ended.append(2)
+    app.back_to_books()
+    app.translate_btn.invoke()
+    pump(lambda: app.run["progress"].done >= 2)
+    answer["yes"] = False
+    app._on_close()
+    check("off, while it runs: it asks first, and No goes on", asked[-1][0] == "askyesno" and app.busy and not ended)
+    answer["yes"] = True
+    count = len(files(out))
+    app._on_close()
+    pump(lambda: 2 in ended)
+    check("Yes stops it, saves the finished pages and ends", 2 in ended and len(files(out)) >= count + 2, (ended, len(files(out)) - count))
+    root.destroy = destroy
+    app.log_queue.put(("__READING__", "only two"))                # a message that is wrong
+    app.log_queue.put("still here\n")
+    pump(most=0.3)
+    check("a wrong message does not freeze the window", "still here\n" in app._runs[-1]["chunks"] and app.faults == 1)
+    check("no error anywhere", not errors, errors)
+
+
+try:
+    main()
+except Exception:                                                 # noqa: BLE001
+    traceback.print_exc()
+    ok = False
+print("\nALL PASS" if ok else "\nFAILURES")
+sys.stdout.flush()
+import shutil                                                     # noqa: E402
+shutil.rmtree(T, ignore_errors=True)
+os._exit(0 if ok else 1)                                          # threads of the pictures may still wait
