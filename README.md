@@ -101,6 +101,14 @@ If a page comes out badly, [tell us](https://github.com/gameanimeking-coder/InkC
 
 Please read these with care. They come from **our own tests with our own checking program**, on four books by four artists (462 pages) that we also used while building the app. They are good for comparing two versions of InkChange. They are no independent test, they say nothing about other translators, and on your manga the result may be worse. The books are not part of this project.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_finder_dark.svg"><img src="docs/page/chart_finder_light.svg" alt="Lines of text our own finder finds: 98 percent in speech bubbles, 87 percent outside them"></picture>
+
+New in 2.0. The list was made with the trained finder it replaced, so a line that one missed is not in it.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_eraser_dark.svg"><img src="docs/page/chart_eraser_light.svg" alt="Distance from the real artwork, ours with LaMa against LaMa alone: plain paper 0.3 and 1.5, soft shading 1.0 and 1.8, a few lines 4.2 and 4.4, dots 14.8 and 14.8, dense drawing 19.5 and 19.5"></picture>
+
+New in 2.0. Letters were written over artwork without text and erased again. On dots and dense drawing LaMa does all the work, so nothing changes there.
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_lines_dark.svg"><img src="docs/page/chart_lines_light.svg" alt="InkChange Lines against a trained model: erasing 99.4 and 99.5, 99.6 and 99.6, 97.7 and 97.4 percent; lettering 75.7 and 76.1, 91.9 and 92.1, 74.6 and 74.5 percent"></picture>
 
 This is a draw, not a win. Our plain code took the place of one trained model, the one for panels, whose licence did not fit a free app. It does as well, never more than 0.4 points apart. Since then it has replaced the two trained bubble models as well (table below). The trained text finder was replaced in 2.0. Reading, redrawing artwork and translating are still done by trained models that others made. Books 1 and 3 have tiny, crowded bubbles; that is where the lettering is weakest.
@@ -109,9 +117,11 @@ This is a draw, not a win. Our plain code took the place of one trained model, t
 
 "Before" is our own older version, not another program. Outlines: 24 pages of two books. Fine detail: nine pages, holes cut into artwork without text, compared with the real artwork.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_time_dark.svg"><img src="docs/page/chart_time_light.svg" alt="13.5 seconds a page with little text, 23.6 with dense text"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_time_dark.svg"><img src="docs/page/chart_time_light.svg" alt="Version 2.0, short runs with all loading: 20 seconds a page for six normal pages, 32 for four crowded ones"></picture>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_again_dark.svg"><img src="docs/page/chart_again_light.svg" alt="Six pages: 121 seconds the first time, 64 the second"></picture>
+Version 1.0 took 13.5 and 23.6 seconds a page, but over whole books, so the two can not be compared directly. A whole book has not been timed with 2.0 yet.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_again_dark.svg"><img src="docs/page/chart_again_light.svg" alt="Six pages: 120 seconds the first time, 61 the second"></picture>
 
 | Also measured | |
 |---|---|

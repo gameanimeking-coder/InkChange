@@ -37,14 +37,19 @@ def bars(name, title, note, rows, most, unit, two=None):
         open(os.path.join(OUT, f"{name}_{mode}.svg"), "w", encoding="utf-8", newline="\n").write(svg)
 
 
-bars("chart_lines", "InkChange Lines against a trained panel model", "Both run in the same app on the same pages. Share of places without a fault, by our own strict checker.",
+bars("chart_lines", "InkChange Lines against a trained panel model", "Measured with version 1.0, both in the same app on the same pages. Share of places without a fault, by our own strict checker.",
      [("Erasing, book 1", [(99.4, "a"), (99.5, "c")]), ("Erasing, book 2", [(99.6, "a"), (99.6, "c")]), ("Erasing, book 3", [(97.7, "a"), (97.4, "c")]),
       ("Lettering, book 1", [(75.7, "a"), (76.1, "c")]), ("Lettering, book 2", [(91.9, "a"), (92.1, "c")]), ("Lettering, book 3", [(74.6, "a"), (74.5, "c")])],
      100, "%", ("InkChange Lines, no training", "Trained model (YOLO)"))
-bars("chart_better", "Before and after our own steps", "Measured on real pages of three artists.",
+bars("chart_better", "Before and after our own steps", "Measured with version 1.0 on real pages of three artists. Before = our own older version.",
      [("Bubble outline within 1 pixel", [(95, "a"), (28, "b")]), ("Fine detail kept, book 1", [(88, "a"), (62, "b")]), ("Fine detail kept, book 2", [(88, "a"), (65, "b")]),
       ("Fine detail kept, book 3", [(87, "a"), (58, "b")])], 100, "%", ("Now", "Before"))
-bars("chart_time", "Seconds for one page", "Whole books on a Radeon RX 6800 XT, built-in AI, everything on the PC.",
-     [("Book with little text", [(13.5, "a")]), ("Book with dense text", [(23.6, "a")])], 30, " s")
-bars("chart_again", "The same six pages, translated twice", "The second time the reading is remembered. The pages come out identical.",
-     [("First time", [(121, "b")]), ("Second time", [(64, "a")])], 140, " s")
+bars("chart_time", "Seconds for one page, version 2.0", "Two short runs on a Radeon RX 6800 XT with the built-in AI, all loading included. In a whole book the loading hardly counts.",
+     [("Six normal pages", [(20, "a")]), ("Four crowded pages", [(32, "a")])], 40, " s")
+bars("chart_again", "The same six pages, translated twice, version 2.0", "The second time the reading is remembered.",
+     [("First time", [(120, "b")]), ("Second time", [(61, "a")])], 140, " s")
+bars("chart_finder", "Lines of text our own finder finds, version 2.0", "24 pages by lot from four books, kept sealed until the finder was finished. Counted against what the finder before it had found.",
+     [("In speech bubbles (303 lines)", [(98, "a")]), ("Outside bubbles (85 lines)", [(87, "a")])], 100, "%")
+bars("chart_eraser", "Erasing letters from clean artwork, version 2.0", "How far from the real artwork, in steps of grey out of 255: less is better. 146 places of two books.",
+     [("Plain paper", [(0.3, "a"), (1.5, "c")]), ("Soft shading", [(1.0, "a"), (1.8, "c")]), ("A few lines", [(4.2, "a"), (4.4, "c")]), ("Dots", [(14.8, "a"), (14.8, "c")]),
+      ("Dense drawing", [(19.5, "a"), (19.5, "c")])], 20, "", ("Our lines first, LaMa for the rest", "LaMa alone (version 1.0)"))
