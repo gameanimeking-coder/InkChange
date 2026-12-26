@@ -9,7 +9,7 @@ Ink, because most manga is drawn with it. Change, because the words are changed 
 |---|---|
 | ![A Japanese manga page about a cat](docs/page/cat_before.png) | ![The same page in English](docs/page/cat_after.png) |
 
-<sub>Straight from the app, not touched up, but a kind example. The page was drawn by code and is easier than a real one. The first sentence was reworded, because a stray mark stayed under the first version. A second page came out worse: [see below](#what-still-goes-wrong).</sub>
+<sub>Straight from the app, not touched up, but a kind example. The page was drawn by code and is easier than a real one. The first sentence was reworded, because a stray mark stayed under the first version. A second page came out worse at first: [see below](#what-still-goes-wrong).</sub>
 
 ## Download
 
@@ -73,12 +73,13 @@ The idea came from watching how a page is built, not from a paper. Lines like th
 This is version 1.0, made by one person with AI coding assistants, and tried on one PC. Expect faults. These are the ones we know:
 
 - **Crowded pages.** In books full of tiny bubbles about **one text in four** still has some flaw by our strict check: letters too small, too close to a line, or over the drawing. In a book with normal bubbles it is about one in twelve.
-- **Invented sentences.** An even pattern of dots can be taken for text. The AI then "reads" something that was never there:
+- **Invented sentences.** The reading AI can not say "there is nothing here". Shown a blank sheet, it answers with a sentence and is 83% sure of it. Up to version 1.0.2 a dotted wall could be taken for a bubble, and then a sentence stood where the artist wrote none:
 
-| Before | After: "NOW THAT YOU MENTION IT," comes from nowhere |
+| Before | Up to 1.0.2: "NOW THAT YOU MENTION IT," comes from nowhere |
 |---|---|
 | ![A black cat on a dotted background](docs/page/fault_before.png) | ![The same with an invented sentence left of the cat](docs/page/fault_after.png) |
 
+  Since 1.0.3 the app counts what is really on the paper before it believes the reader: letters are uneven strokes, a printed pattern is an even grid. That wall now stays as it was drawn. Another kind of drawing may still fool it.
 - **Nicks and stray marks.** The outline of a bubble can lose a few pixels (above the "BUT" in the same picture). Now and then a small stroke of a letter is taken for a heart and stays in the bubble.
 - **Repairs you can see.** Strong dotted grey under a text can come out too dark or a little soft.
 - **Sounds** drawn into the artwork stay Japanese. That is on purpose, but it means a page is not fully translated.
@@ -87,7 +88,7 @@ This is version 1.0, made by one person with AI coding assistants, and tried on 
 - **NVIDIA and Intel cards:** the app is made for them, but it has **never run on a real one**. We only made our AMD card act weaker: no half precision, like the GTX 10 series, and memory blocks of 1 GB, like Intel chips. That worked. If you have such a card, please [tell us](https://github.com/gameanimeking-coder/InkChange/issues) how it goes, also when it works. Options, About, **Copy the Details** gives you what to paste.
 - **Not tried:** Windows 10, and every manga that is not one of our four test books.
 
-**The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. The text finder and the reader come first, because the invented sentences start there. The stray marks and most of the small lettering are faults in our own code, and are ours to fix. This is a plan, not a promise.
+**The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. The bubble model and the reader come first: together they made up the invented sentences. (This page used to blame the text finder. We measured it, and it was not the cause.) The stray marks and most of the small lettering are faults in our own code, and are ours to fix. This is a plan, not a promise.
 
 If a page comes out badly, [tell us](https://github.com/gameanimeking-coder/InkChange/issues). Say which page, but please do not upload whole books.
 

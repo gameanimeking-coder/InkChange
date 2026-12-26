@@ -626,6 +626,7 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
     """Read all eligible places in one batch, leaving other units unchanged.
     seen: the text finder's map of the page."""
     try:
+        from . import pattern
         from .bubbletext import _box, _unit, _whole
 
         original = list(kept)
@@ -645,6 +646,9 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
         try:
             job = _candidate(image, place, occupants[k], impacts, lines, _whole)
             if job is not None:
+                if job[0] == "empty" and pattern.even(job[3][0]):
+                    log("no text at (%d,%d), an even pattern" % tuple(job[2][:2]))
+                    continue                     # asked, the reader would make something up
                 if job[0] in ("empty", "unsure") and _small(image, place):
                     job = job[:-1] + (_inside(image, place, job[2]),)
                     small[id(job)] = place
@@ -678,13 +682,25 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
     _second_try(image, work, texts, confidences, reader)
     _third_try(image, work, texts, confidences, reader)
 
+    # nobody has seen a letter there, only the reader says so: is there one?
+    made_up = set()
+    try:
+        alone = [i for i, job in enumerate(work) if job[0] == "empty" and not job[1] and settle(texts[i], confidences[i], coloured(image, job[3]))]
+        idle = pattern.nothing([(work[i][-1], texts[i], float(confidences[i])) for i in alone], reader.baberu)
+        made_up = {i for i, no in zip(alone, idle) if no or pattern.crowded(work[i][3][0], texts[i])}
+    except Exception:
+        pass                                     # then as it was read
+
     removed = set()
     replacements = {}
     additions = []
 
-    for job, text, conf in zip(work, texts, confidences):
+    for i, (job, text, conf) in enumerate(zip(work, texts, confidences)):
         _, units, box, ink, _ = job
         try:
+            if i in made_up:
+                log("no text at (%d,%d), the reader made it up: %s (%.2f)" % (box[0], box[1], text, conf))
+                continue
             replacement, accepted, notes, message = _decision(
                 image, job, text, conf, _unit)
             if message is None or any(id(u) in removed for u in units):
@@ -749,6 +765,8 @@ if __name__ == "__main__":
             self.calls = []
 
         def read_batch(self, crops, with_confidence=False):
+            if with_confidence and all(isinstance(c, Image.Image) and np.asarray(c).std() == 0 for c in crops):
+                return ["そういえば、"] * len(crops), [0.83] * len(crops)       # what the real one says to an empty sheet
             self.calls.append(len(crops))
             if not with_confidence or not all(isinstance(c, Image.Image) for c in crops):
                 raise ValueError("expected PIL crops and confidence")
@@ -786,6 +804,16 @@ if __name__ == "__main__":
         result = bubbles(image, units, det, impacts, reader, logs.append,
                          whole, drawn)
         return result, whole, drawn, reader.calls, logs
+
+    img, det_ = page()
+    out = run(img, det_, [], [("そういえば、", 0.71)])
+    check("what the reader says to an empty sheet is no text", not out[0] and not out[1] and "made it up" in out[4][0])
+    out = run(img, det_, [], [("そういえばさ", 0.71)])
+    check("anything else is", len(out[0]) == 1 and out[0][0].text == "そういえばさ")
+    dotted = np.full((120, 120, 3), 255, np.uint8)
+    dotted[14:106:6, 14:106:6] = dotted[15:106:6, 14:106:6] = dotted[14:106:6, 15:106:6] = dotted[15:106:6, 15:106:6] = 0
+    out = run(dotted, det_, [], [("ありがとう", 0.95)])
+    check("an even pattern is not even shown to the reader", not out[0] and out[3] == [] and "even pattern" in out[4][0])
 
     check("A: mixed kana reading",
           settle("んぐっイグイグイグッ", 0.70, False) == "んぐっイグイグイグッ")

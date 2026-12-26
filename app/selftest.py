@@ -1682,7 +1682,7 @@ def main():
               ("the window", "mt_window_test.py"), ("zip files", "mt_zip.py"), ("updates", "mt_update_test.py"), ("graphics cards", "mt_cards_test.py"),
               ("AI setup", "mt_services_test.py"), ("moans", "mt_moans.py"),
               ("drawn sounds", "mtengine.sounds"), ("names of web sites on the pages", "mtengine.stamps"), ("second look at bubbles", "mtengine.reread"),
-              ("furigana", "mtengine.ruby"),
+              ("furigana", "mtengine.ruby"), ("text or pattern", "mtengine.pattern"),
               ("text cut short", "mtengine.tails"), ("the book's memory", "mtengine.memory"),
               ("reading the whole book first", "mtengine.rounds")]
     running = [(n, f, start_suite(f)) for n, f in suites]
