@@ -1,30 +1,16 @@
 r"""
 mt_bubbles.py  -  find the REAL speech bubbles on a page
 =========================================================
-Rewritten 2026-12-22. The first version gave two finders the whole page shrunk
-to 640x640: on an answer key of 185 bubbles (25 pages, two artists) 27 were
-missed, nearly all of them small ones, and the outlines were rough.
-
-Two separate jobs now:
-
-  WHERE  three finders look at the page at a size where small bubbles are still
-         shapes, and their answers are put together:
-           kitsumed/yolov8m_seg-speech-bubble (GPL-3.0) at 1280 and 1600
-           our own code (mtengine\ours.py): closed rooms with a text lying in them
-           ogkalu/comic-text-and-bubble-detector (Apache-2.0), boxes only, on
-           the page and on overlapping pieces: see-through bubbles, lobes, and
-           text that is NOT in a bubble
-         What only one of them sees gets a second look from close by (_look):
-         that keeps faces and gaps in the drawing out, and small bubbles in.
-  SHAPE  the finders' shape is rough at any size (one point = 4 to 11 pixels),
-         so it only says which line is meant. The outline is then traced on the
-         page itself, on the drawn line (_trace).
+  WHERE  our own code, mtengine\rooms.py: the closed rooms the user's line method finds, and the
+         decision which of them are bubbles, where two are joined, and which text stands free.
+         Until 2026-12-26 two borrowed models did that together with our lines.
+  SHAPE  the outline is traced on the page itself, on the drawn line (_trace).
 
 Several text pieces in one bubble each get the part of it nearest their own
 Japanese - their SECTION - so speeches stay apart.
 
-Everything here fails soft: no models, no onnxruntime, any error -> None,
-and the typesetter carries on without bubbles.
+Everything here fails soft: any error -> None, and the typesetter carries on
+without bubbles.
 """
 from __future__ import annotations
 
@@ -32,49 +18,6 @@ import os
 import warnings
 
 import numpy as np
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL_DIR = os.environ.get("MT_BUBBLE_MODELS") or next(
-    (d for d in (os.path.join(HERE, "models", "bubbles"),
-                 os.path.join(HERE, "..", "app", "models", "bubbles"))
-     if os.path.isfile(os.path.join(d, "ogkalu_detector.onnx"))),
-    os.path.join(HERE, "models", "bubbles"))
-MODEL_A = "ogkalu_detector.onnx"
-MODEL_B = "kitsumed_bubble_seg.onnx"
-SIZES_B = (1280, 1600)
-# A "bubble" bigger than this share of the page is a panel, not a balloon
-# (133 real ones on 18 pages: the largest covers 14%).
-MAX_PAGE_SHARE = float(os.environ.get("MT_BUBBLE_MAX_PAGE", "0.30"))
-SURE, MAYBE = 0.4, 0.25    # what counts as seen; as perhaps seen
-
-_SESS = {}
-
-
-def available():
-    try:
-        import onnxruntime  # noqa: F401
-        import cv2  # noqa: F401
-    except Exception:
-        return False
-    return all(os.path.isfile(os.path.join(MODEL_DIR, f)) for f in (MODEL_A, MODEL_B))
-
-
-def _session(name, size=640):
-    s = _SESS.get((name, size))
-    if s is None:
-        # on the GPU through Vulkan, never on the CPU: mt_vulkan stops the run
-        # instead. Fixed sizes keep the shape arithmetic off the CPU.
-        import mt_vulkan
-        if name == MODEL_A:
-            path, dims = os.path.join(MODEL_DIR, name), {"N": 1, "H": 640, "W": 640}
-        elif name == MODEL_B:
-            path, dims = os.path.join(MODEL_DIR, name), {"batch": 1, "height": size, "width": size}
-        else:
-            path, dims = name, None
-        s = mt_vulkan.session(path, "bubbles %s %d" % (os.path.basename(path).split("_")[0], size), dims=dims)
-        _SESS[(name, size)] = s
-    return s
-
 
 def _iou(a, b):
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
@@ -85,132 +28,6 @@ def _iou(a, b):
 
 
 # ---- where -----------------------------------------------------------------
-
-def _boxes(rgb, thr=0.4):
-    """Model A on one picture -> (bubbles, text in bubbles, free text), boxes."""
-    import cv2
-    H, W = rgb.shape[:2]
-    x = cv2.resize(rgb, (640, 640), interpolation=cv2.INTER_AREA if min(H, W) > 640 else cv2.INTER_LINEAR)
-    x = cv2.dnn.blobFromImage(x, 1.0 / 255.0)
-    labels, boxes, scores = _session(MODEL_A).run(None, {
-        "images": x, "orig_target_sizes": np.array([[W, H]], np.int64)})
-    out = ([], [], [])
-    for l, b, s in sorted(zip(labels[0], boxes[0], scores[0]), key=lambda t: -t[2]):
-        b = (max(0.0, float(b[0])), max(0.0, float(b[1])), min(float(W), float(b[2])), min(float(H), float(b[3])))
-        if s < (thr if int(l) == 0 else MAYBE) or int(l) > 2 or b[2] - b[0] < 4 or b[3] - b[1] < 4:
-            continue
-        if not any(_iou(b, o) > 0.6 for o in out[int(l)]):
-            out[int(l)].append(b)
-    return out
-
-
-def _boxes_near(rgb):
-    """Model A on the page and on its four quarters, from closer by."""
-    H, W = rgb.shape[:2]
-    bub, text, free = _boxes(rgb)
-    t = int(max(H, W) * 0.55)
-    if t < 400:
-        return bub, text, free
-    for y in sorted({0, max(0, H - t)}):
-        for x in sorted({0, max(0, W - t)}):
-            part = rgb[y:y + t, x:x + t]
-            h, w = part.shape[:2]
-            for mine, found in zip((bub, text), _boxes(part)):
-                for b in found:
-                    if ((x > 0 and b[0] < 4) or (y > 0 and b[1] < 4)
-                            or (x + w < W and b[2] > w - 4) or (y + h < H and b[3] > h - 4)):
-                        continue                       # cut by the edge of the piece
-                    b = (b[0] + x, b[1] + y, b[2] + x, b[3] + y)
-                    if not any(_iou(b, o) > 0.6 for o in mine):
-                        mine.append(b)
-    return bub, text, free
-
-
-def _look(rgb, box, sure, shape=None):
-    """Only one finder saw this: is it a bubble? Model A looks from close by.
-    On 60 such places of the answer key a real bubble was seen again with text
-    in it; faces, gaps and captions on the art were not, bar one face."""
-    H, W = rgb.shape[:2]
-    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
-    half = max(box[2] - box[0], box[3] - box[1]) * 0.8
-    x, y = int(max(0, cx - half)), int(max(0, cy - half))
-    part = rgb[y:int(min(H, cy + half)), x:int(min(W, cx + half))]
-    if min(part.shape[:2]) < 8:
-        return False
-    here = (box[0] - x, box[1] - y, box[2] - x, box[3] - y)
-    bub, text, free = _boxes(part)
-    seen = any(_iou(b, here) > 0.5 for b in bub)
-    said = any(_box_overlap(t, here) > 0.6 for t in text)
-    if sure:
-        return seen or said
-    if seen and said and not any(_box_overlap(t, here) > 0.6 for t in free):
-        return True
-    if shape is None:
-        return False
-    # Two bubbles that touch are one shape and no single bubble: then each is asked
-    # for itself, and together they have to be the shape (magic manga 106, new manga 8).
-    mask, x0, y0 = shape[:3]
-    held = np.zeros(mask.shape, bool)
-    lobes = [b for b in bub if _box_overlap(b, here) >= 0.8 and any(_box_overlap(t, b) > 0.6 for t in text)
-             and not any(_box_overlap(t, b) > 0.6 for t in free)]
-    for b in lobes:
-        held[max(0, int(b[1] + y - y0)):max(0, int(b[3] + y - y0)),
-             max(0, int(b[0] + x - x0)):max(0, int(b[2] + x - x0))] = True
-    return len(lobes) > 1 and (held & (mask > 0)).sum() >= 0.8 * (mask > 0).sum()
-
-
-def _shapes(rgb, name, size, kind=None):
-    """An outline model -> [(score, mask_crop, x0, y0, box)], rough shapes.
-    kind: which class to take from a model that ends in final boxes."""
-    import cv2
-    H, W = rgb.shape[:2]
-    r = size / max(H, W)
-    nw, nh = max(1, int(round(W * r))), max(1, int(round(H * r)))
-    dx, dy = (size - nw) // 2, (size - nh) // 2
-    canvas = np.full((size, size, 3), 114, np.uint8)
-    canvas[dy:dy + nh, dx:dx + nw] = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA if r < 1 else cv2.INTER_LINEAR)
-    x = cv2.dnn.blobFromImage(canvas, 1.0 / 255.0)
-    o0, o1 = _session(name, size).run(None, {"images": np.ascontiguousarray(x)})
-    if kind is None:
-        p = o0[0].T
-        p = p[p[:, 4] >= MAYBE]
-        if not len(p):
-            return []
-        box = np.stack([p[:, 0] - p[:, 2] / 2, p[:, 1] - p[:, 3] / 2, p[:, 0] + p[:, 2] / 2, p[:, 1] + p[:, 3] / 2], 1)
-        keep = cv2.dnn.NMSBoxes([[float(b[0]), float(b[1]), float(b[2] - b[0]), float(b[3] - b[1])] for b in box],
-                                [float(s) for s in p[:, 4]], 0.0, 0.6)
-        keep = np.array(keep).reshape(-1).astype(int)
-        score, box, coef = p[keep, 4], box[keep], p[keep, 5:]
-    else:
-        p = o0[0]
-        p = p[(p[:, 4] >= MAYBE) & (p[:, 5].round() == kind)]
-        score, box, coef = p[:, 4], p[:, :4], p[:, 6:]
-    protos = o1[0]
-    c, mh, mw = protos.shape
-    cell = size / float(mw)
-    out = []
-    for s, b, co in zip(score, box, coef):
-        # only the piece of the page the box covers is ever scaled up
-        px1, py1 = max(0, int((b[0]) / cell) - 1), max(0, int((b[1]) / cell) - 1)
-        px2, py2 = min(mw, int(np.ceil(b[2] / cell)) + 1), min(mh, int(np.ceil(b[3] / cell)) + 1)
-        if px2 - px1 < 2 or py2 - py1 < 2:
-            continue
-        low = np.tensordot(co, protos[:, py1:py2, px1:px2], 1).astype(np.float32)
-        X1, Y1 = (px1 * cell - dx) / r, (py1 * cell - dy) / r
-        k = cell / r
-        x1, y1 = max(0, int(round((b[0] - dx) / r))), max(0, int(round((b[1] - dy) / r)))
-        x2, y2 = min(W, int(round((b[2] - dx) / r))), min(H, int(round((b[3] - dy) / r)))
-        if x2 - x1 < 6 or y2 - y1 < 6:
-            continue
-        mx = ((np.arange(x1, x2) + 0.5 - X1) / k - 0.5).astype(np.float32)
-        my = ((np.arange(y1, y2) + 0.5 - Y1) / k - 0.5).astype(np.float32)
-        full = cv2.remap(low, np.tile(mx, (len(my), 1)), np.tile(my[:, None], (1, len(mx))),
-                         cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) > 0
-        got = _solid(full, x1, y1)
-        if got is not None and got[0].sum() >= 150:
-            out.append((float(s),) + got)
-    return out
-
 
 def _solid(m, x0, y0):
     """The biggest piece of a mask, its holes filled -> (mask_crop, x0, y0, box)."""
@@ -225,16 +42,6 @@ def _solid(m, x0, y0):
     return out > 0, x0 + x, y0 + y, (x0 + x, y0 + y, x0 + x + w, y0 + y + h)
 
 
-def _ellipse_in(box):
-    import cv2
-    x1, y1, x2, y2 = [int(round(v)) for v in box]
-    w, h = max(2, x2 - x1), max(2, y2 - y1)
-    m = np.zeros((h, w), np.uint8)
-    cv2.ellipse(m, (w // 2, h // 2), (max(1, int(w * 0.48)), max(1, int(h * 0.48))),
-                0, 0, 360, 1, -1)
-    return m > 0, x1, y1, (x1, y1, x2, y2)
-
-
 def _shared(a, b):
     """Pixels two shapes have in common."""
     x1, y1 = max(a[3][0], b[3][0]), max(a[3][1], b[3][1])
@@ -244,61 +51,6 @@ def _shared(a, b):
     return int((a[0][y1 - a[2]:y2 - a[2], x1 - a[1]:x2 - a[1]]
                 & b[0][y1 - b[2]:y2 - b[2], x1 - b[1]:x2 - b[1]]).sum())
 
-
-def _agree(found):
-    """Several finders' shapes -> one per bubble: [(score, shape, ways, rooms)], and
-    the smaller shapes inside a bigger one, which are its lobes: [box].
-    ways: that shape and each finder's own, for _trace to choose from; rooms:
-    the shapes of who is unsure, which have to earn it (see detect). Seen
-    once only, it may be a face or a gap in the drawing (see _look)."""
-    groups = []
-    for q in sorted(found, key=lambda q: -q[1]):
-        s = q[2:]
-        n = int(s[0].sum())
-        for g in groups:
-            c = _shared(g[0][2:], s)
-            if c > 0.55 * (n + int(g[0][2].sum()) - c):
-                g.append(q)
-                break
-        else:
-            groups.append([q])
-    got = []
-    for g in groups:
-        own = {}
-        for q in g:                                # the best of each finder
-            own.setdefault(q[0], q[2:])
-        if len(own) == 1:
-            got.append((g[0][1], g[0][2:], [g[0][2:]], []))
-            continue
-        rooms = []
-        if max(q[1] for q in g) >= SURE:           # who is unsure confirms the bubble and
-            rooms = [q[2:] for q in g if q[1] < SURE]
-            g = [q for q in g if q[1] >= SURE]     # leaves its outline to who is sure (new manga 32)
-            own = {k: next((q[2:] for q in g if q[0] == k), g[0][2:]) for k in own}
-        x1, y1 = min(q[5][0] for q in g), min(q[5][1] for q in g)
-        x2, y2 = max(q[5][2] for q in g), max(q[5][3] for q in g)
-        vote = np.zeros((y2 - y1, x2 - x1), np.float32)
-        for _, s, m, x0, y0, _b in g:
-            vote[y0 - y1:y0 - y1 + m.shape[0], x0 - x1:x0 - x1 + m.shape[1]] += s * m
-        shape = _solid(vote > 0.5 * sum(q[1] for q in g), x1, y1)
-        if shape is not None:
-            got.append((g[0][1], shape, [shape] + list(own.values()), rooms))
-    # one finder sees a joined bubble, another its lobes: the joined one is the
-    # bubble. Unless most of it is neither lobe: then it is a guess too big.
-    got.sort(key=lambda t: -int(t[1][0].sum()))
-    out, lobes, gone = [], [], set()
-    for i, (s, a, ways, rooms) in enumerate(got):
-        if i in gone:
-            continue
-        inside = [j for j in range(i + 1, len(got)) if j not in gone
-                  and _shared(a, got[j][1]) > 0.7 * got[j][1][0].sum()]
-        held = sum(int(got[j][1][0].sum()) for j in inside)
-        if inside and held < 0.6 * a[0].sum() and max(got[j][0] for j in inside) > s:
-            continue
-        gone.update(inside)
-        lobes += [got[j][1][3] for j in inside]
-        out.append((s, a, ways, rooms))
-    return out, lobes
 
 
 # ---- shape -----------------------------------------------------------------
@@ -518,73 +270,31 @@ def detect(rgb):
     or None.
 
     "units" are the places one speech can sit: a bubble, or each LOBE of a
-    bubble when a finder sees its lobes separately inside the one outline.
+    bubble when a neck joins several, each with a text of its own.
     Each unit is (mask_crop, x0, y0, box, bubble_index). "exact": which
     outlines end at the drawn line, to the pixel. Cached per page: the
     pre-translation split and the lettering both ask for the same page.
     """
     try:
-        if not available():
-            return None
         import cv2
         import zlib
         rgb = np.ascontiguousarray(np.asarray(rgb)[..., :3].astype(np.uint8))
         key = (rgb.shape, zlib.crc32(memoryview(rgb[::7, ::7].copy()).cast("B")))
         if key in _CACHE:
             return _CACHE[key]
-        lim = MAX_PAGE_SHARE * rgb.shape[0] * rgb.shape[1]
-        found = []
-        for z in SIZES_B:
-            found += [("b%d" % z,) + s for s in _shapes(rgb, MODEL_B, z)]
-        boxes, text, free = _boxes_near(rgb)
-        from mtengine import ours
-        found += [("own",) + s for s in (ours.bubbles(rgb, text + free))]
-        found = [q for q in found if q[2].sum() <= lim]
-        boxes = [b for b in boxes if 0.785 * (b[2] - b[0]) * (b[3] - b[1]) <= lim]
-        shapes, small = _agree(found)
-        shapes = [q for q in shapes if len(q[2]) > 2 or _look(rgb, q[1][3], q[0] >= SURE, q[1])]
-        rough, loose = [q[1] for q in shapes], [False] * len(shapes)
-        ways, rooms = [q[2] for q in shapes], [q[3] for q in shapes]
+        from mtengine import rooms
+        seen = rooms.find(rgb)
+        text, free = seen["text"], seen["free"]
+        rough = [q[1:] for q in seen["bubbles"]]
         lobes = {}
-        for b in boxes + small:
-            # mostly on one bubble: that bubble, or a lobe of it
+        for b in seen["lobes"]:
             on = [_cover(b, m) for m in rough]
-            if on and max(on) >= 0.5:
-                mine = lobes.setdefault(int(np.argmax(on)), [])
-                if not any(_iou(b, o) > 0.5 for o in mine):
-                    mine.append(b)
-                continue
-            # an outline cut short INSIDE the box is the same bubble
-            part = [i for i, m in enumerate(rough) if _box_overlap(m[3], b) >= 0.8]
-            if part:
-                rough[part[0]] = _union(rough[part[0]], _ellipse_in(b))
-                ways[part[0]].append(rough[part[0]])
-                continue
-            # only boxed: a see-through bubble, or a face
-            if _look(rgb, b, False):
-                rough.append(_ellipse_in(b))
-                loose.append(True)
-                ways.append([rough[-1]])
+            lobes.setdefault(int(np.argmax(on)), []).append(b)
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
         bubbles, exact = [], []
         for i, s in enumerate(rough):
             near = [o for j, o in enumerate(rough) if j != i and _box_overlap(o[3], s[3]) + _box_overlap(s[3], o[3]) > 0]
-            best = None
-            for way in ways[i]:
-                got = _trace(gray, way, near, loose[i])
-                if got is not None and (best is None or got[0] > best[0] + 0.02):
-                    best = got
-                if best is not None and best[0] > 0.93:
-                    break
-            # A finder that is sure may still cut a big bubble short, straight through the
-            # paper (magic manga 170). An unsure one's room is taken instead when it lies on
-            # a drawn line all the way round and holds this bubble alone.
-            for room in rooms[i] if i < len(rooms) and (best is None or best[0] <= 0.93) else ():
-                if any(j != i and _shared(room, o) > 0.5 * o[0].sum() for j, o in enumerate(rough)):
-                    continue
-                got = _trace(gray, room, near)
-                if got is not None and got[0] > 0.93:
-                    best = got
+            best = _trace(gray, s, near)
             bubbles.append(best[1] if best else s)
             exact.append(best is not None)
         # traced, one may turn out to lie inside another: it is a lobe of it
@@ -616,10 +326,8 @@ def detect(rgb):
             _CACHE.clear()
         _CACHE[key] = res
         return res
-    except Exception as e:
-        # fail soft on bad input - but a GPU that cannot run the models must
-        # stop the run, not silently letter without bubbles
-        if type(e).__name__ == "GpuUnavailable" or os.environ.get("MT_BUBBLE_DEBUG"):
+    except Exception:
+        if os.environ.get("MT_BUBBLE_DEBUG"):              # else fail soft on bad input
             raise
         return None
 
@@ -636,17 +344,6 @@ def grown(det, n):
         x, y = max(0, x), max(0, y)
         return (m, x, y, (x, y, x + m.shape[1], y + m.shape[0])) + tuple(q[4:])
     return dict(det, bubbles=[wider(q) for q in det["bubbles"]], units=[wider(q) for q in det["units"]])
-
-
-def _union(a, b):
-    """Two outlines as one: (mask_crop, x0, y0, box)."""
-    x1, y1 = min(a[1], b[1]), min(a[2], b[2])
-    x2 = max(a[1] + a[0].shape[1], b[1] + b[0].shape[1])
-    y2 = max(a[2] + a[0].shape[0], b[2] + b[0].shape[0])
-    m = np.zeros((y2 - y1, x2 - x1), bool)
-    for mm, x0, y0 in ((a[0], a[1], a[2]), (b[0], b[1], b[2])):
-        m[y0 - y1:y0 - y1 + mm.shape[0], x0 - x1:x0 - x1 + mm.shape[1]] |= mm
-    return m, x1, y1, (x1, y1, x2, y2)
 
 
 def _clip(m, x0, y0, box):

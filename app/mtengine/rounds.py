@@ -104,7 +104,7 @@ class Book:
                 self.ready.add(job)
         engine.keep = {"detector"}
         self._each(jobs, "finding the text", "new", engine.find_text)
-        engine.keep = {"reader", "bubbles", "panel_finder"}
+        engine.keep = {"reader", "panel_finder"}
         engine.release("detector")
         self._each(jobs, "reading it", "found", engine.read_text)
         self._second(jobs)
@@ -113,7 +113,7 @@ class Book:
             self.faults.found.update(kind for kind, _what in page.faults)
         self.faults.say(engine.log.info)
         engine.keep = set()
-        engine.release("reader", "panel_finder", "bubbles", "detector")
+        engine.release("reader", "panel_finder", "detector")
         return self
 
     def _read_line(self, picture):

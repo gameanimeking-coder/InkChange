@@ -33,7 +33,7 @@ STATE = os.path.join(mt_home.PRIVATE, "_perf.json")
 BASELINE_VRAM, BASELINE_RAM = 2200, 3600      # MB, what baseline needs free
 FULL_VRAM, FULL_RAM = 6500, 9000              # MB, what full needs free
 FULL_DISK = 2000                              # MB on the drive with the app
-FULL_GPU_MS = 1000                            # one run of the bubble model (twice the work of the former test)
+FULL_GPU_MS = 2500                            # one run of the eraser at 512: 2.5 times the work of the former test, a bubble model (155 to 61 ms)
 FULL_RAM_SPEED = 4.0                          # GB/s
 BASELINE_INPAINT = 1024                       # largest erase size in baseline
 BASELINE_OCR_BATCH = 16                       # speeches read at once
@@ -44,16 +44,17 @@ def _gb(mb):
 
 
 def _gpu_speed():
-    """Milliseconds for one run of the bubble model (middle of 5)."""
+    """Milliseconds for one run of the eraser (middle of 5)."""
     import numpy as np
-    import mt_bubbles
-    s = mt_bubbles._session(mt_bubbles.MODEL_B, 1024)
-    x = np.zeros((1, 3, 1024, 1024), np.float32)
-    s.run(None, {"images": x})                   # the first run prepares
+    import mt_vulkan
+    from mtengine import inpaint
+    s = mt_vulkan.session(inpaint.model_path(), "speed test", dims={"batch": 1, "h": 512, "w": 512})
+    x = {"image": np.zeros((1, 3, 512, 512), np.float32), "mask": np.zeros((1, 1, 512, 512), np.float32)}
+    s.run(None, x)                               # the first run prepares
     times = []
     for _ in range(5):
         t = time.perf_counter()
-        s.run(None, {"images": x})
+        s.run(None, x)
         times.append((time.perf_counter() - t) * 1000)
     return sorted(times)[2]
 

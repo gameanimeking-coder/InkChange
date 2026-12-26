@@ -9,7 +9,7 @@ Our own work, under the GNU AGPL 3.0 (`LICENSE`), the font under the SIL Open Fo
 | Name | What it does | Where |
 |---|---|---|
 | **InkChange Engine** | reads the whole book first, remembers its names, then translates page by page | `app/mtengine` |
-| **InkChange Lines** | finds panels, bubbles and letters with straight lines, without a trained model | `app/mtengine/lines.py`, `see.py`, `piles.py`, `frames.py`, `ours.py` |
+| **InkChange Lines** | finds panels, bubbles and letters with straight lines, without a trained model | `app/mtengine/lines.py`, `see.py`, `piles.py`, `frames.py`, `ours.py`, `rooms.py` |
 | **InkChange Lettering** | fits the new words into the bubbles | `app/mt_typeset.py`, `mt_place.py` |
 | **InkChange Clean** | finds the names of web sites printed on the pages and takes them out | `app/mtengine/stamps.py` |
 | **InkChange Font** | Narrow, Regular, Slim, Tall; Latin and Russian | `fonts/InkChange-*.ttf`, drawn by `Tools/font` |
@@ -27,8 +27,6 @@ Everything below belongs to its authors, keeps its name and stays under its lice
 | `models/detection/detect-20241225.onnx` | the manga-image-translator project (github.com/zyddnys/manga-image-translator), converted to ONNX | GPL-3.0 (the project's licence) |
 | `models/inpainting/lama-manga-dynamic.onnx` | dreMaz (AnimeMangaInpainting, MIT), exported by ogkalu: huggingface.co/ogkalu/lama-manga-onnx-dynamic | Apache-2.0 |
 | `models/ocr/baberu/*` | Baberu OCR (huggingface.co/genshiai-daichi/baberu-ocr), decoders exported again for batches; trained with Manga109-s and COO | Apache-2.0, see the LICENSE file there |
-| `app/models/bubbles/kitsumed_bubble_seg.onnx` | kitsumed: huggingface.co/kitsumed/yolov8m_seg-speech-bubble | GPL-3.0 |
-| `app/models/bubbles/ogkalu_detector.onnx` | ogkalu: huggingface.co/ogkalu/comic-text-and-bubble-detector | Apache-2.0 |
 
 ## Fonts
 

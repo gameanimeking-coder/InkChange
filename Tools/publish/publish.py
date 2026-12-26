@@ -66,14 +66,25 @@ def manifest(notes=""):
     return {"version": v["version"], "base": v["base"], "notes": notes, "files": {p: sha(os.path.join(ROOT, p)) for p in sorted(files()) if part_of_program(p)}}
 
 
+# Models the program no longer needs. Nobody has to download anything for that, so they still count
+# in the sum as if they were there. Empty this list with the next full version.
+GONE = {"app/models/bubbles/kitsumed_bubble_seg.onnx": 108982949, "app/models/bubbles/ogkalu_detector.onnx": 168481531}
+
+
 def base_now():
     """Models, Python and packages, as one sum: when it changes a quick update is not enough."""
     h = hashlib.sha256()
     for top in ("models/detection", "models/inpainting", "models/ocr", "app/models", "runtime/llama"):
+        there = {}
         for r, d, fs in os.walk(os.path.join(ROOT, top)):
-            d.sort()
-            for f in sorted(fs):
-                h.update(("%s %d\n" % (os.path.relpath(os.path.join(r, f), ROOT).replace("\\", "/"), os.path.getsize(os.path.join(r, f)))).encode())
+            for f in fs:
+                p = os.path.join(r, f)
+                there[os.path.relpath(p, ROOT).replace("\\", "/")] = os.path.getsize(p)
+        for p, size in GONE.items():
+            if p.startswith(top + "/"):
+                there.setdefault(p, size)
+        for p in sorted(there, key=lambda p: (p.count("/") and p.rsplit("/", 1)[0].split("/"), p)):       # folder by folder, as os.walk goes
+            h.update(("%s %d\n" % (p, there[p])).encode())
     site = os.path.join(ROOT, "venv", "Lib", "site-packages")
     h.update("\n".join(sorted(n for n in os.listdir(site) if n.endswith(".dist-info"))).encode())
     return h.hexdigest()

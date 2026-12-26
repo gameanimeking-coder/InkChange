@@ -291,7 +291,6 @@ def main():
     print("font: %s\n" % font)
 
     total_regions = 0
-    # loading the bubble models happens once a run, not once a page
     import mt_bubbles
     mt_bubbles.detect(np.full((1200, 850, 3), 255, np.uint8))
     t0 = time.time()

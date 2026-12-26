@@ -1043,24 +1043,53 @@ def test_exchange():
         chk("...and the next book starts with nothing of it", not tr.exchange.book and not tr.__dict__.get("_mt_names")
             and not tr.exchange.names and not tr.exchange.before, tr.exchange.__dict__)
     import mt_bubbles as _mb
-    from mtengine import ours as _ours; import numpy as np
-    _y, _x = np.ogrid[:200, :300]
-    _round = (_x - 90) ** 2 + (_y - 100) ** 2 < 80 ** 2
-    _more = _round | ((_x > 150) & (_x < 210) & (_y > 60) & (_y < 150))
-    _full = (0, 0, 300, 200)
-    _got = _mb._agree([("b1", .9, _round, 0, 0, _full), ("b2", .8, _round, 0, 0, _full), ("own", .3, _more, 0, 0, _full)])[0]
-    chk("an unsure finder confirms a bubble and does not redraw it",
-        len(_got) == 1 and len(_got[0][2]) > 2 and abs(int(_got[0][1][0].sum()) - int(_round.sum())) < 0.02 * _round.sum())
-    chk("...and its room stays at hand, for an outline cut short", len(_got[0][3]) == 1 and _got[0][3][0][0] is _more)
+    from mtengine import rooms as _rooms; import cv2 as _cv, numpy as np
+    def _page(kind, z=1):
+        im = np.full((1600 * z, 1130 * z), 255, np.uint8)
+        _cv.rectangle(im, (60 * z, 60 * z), (1070 * z, 1540 * z), 0, 5 * z)
+        _cv.ellipse(im, (500 * z, 500 * z), (150 * z, 200 * z), 0, 0, 325 if kind == "gap" else 360, 0, 4 * z)
+        if kind != "empty":
+            for i in range(5):
+                for j in range(2):                      # two columns of simple signs
+                    x, y = (450 + 60 * j) * z, (390 + 44 * i) * z
+                    _cv.rectangle(im, (x, y), (x + 30 * z, y + 30 * z), 0, 3 * z)
+                    _cv.line(im, (x, y + 15 * z), (x + 30 * z, y + 15 * z), 0, 3 * z)
+        return np.repeat(im[..., None], 3, 2)
+    _hit = lambda got, z=1: [b for b in got["bubbles"] if _rooms._in((360 * z, 310 * z, 640 * z, 690 * z), b[1], b[2], b[3]) > .6]
+    _one = _rooms.find(_page("text"))
+    chk("our bubble finder: a round room with letters is one bubble", len(_hit(_one)) == 1, len(_one["bubbles"]))
+    chk("...the panel round it is none", all(b[1].sum() < .3 * 1600 * 1130 for b in _one["bubbles"]))
+    chk("...letters like boxes outside a bubble are none either", not _rooms.find(_page("gap"))["bubbles"],
+        [b[4] for b in _rooms.find(_page("gap"))["bubbles"]])
+    from mtengine import ours as _ours
+    _keep, _ours.Panels = _ours.Panels, type("Two", (), {"find": lambda self, im, *a, **k: [(60, 60, 1010, 430), (60, 500, 1010, 1040)]})
+    try:
+        _open = _page("text")
+        _open[290:310, 498:502] = 255                   # and a small gap in its line
+        chk("...a bubble across two panels stays one, though its line has a gap", len(_hit(_rooms.find(_open))) == 1,
+            [b[4] for b in _rooms.find(_open)["bubbles"]])
+    finally:
+        _ours.Panels = _keep
+    def _sketch(busy):
+        im = np.full((1600, 1130), 255, np.uint8)
+        _cv.ellipse(im, (500, 300), (64, 44), 0, 94, 447, 0, 2)                   # a gap of 8 pixels below
+        for x in (448, 477, 506, 532):                  # letters close to the line: thicker ink would join them
+            _cv.line(im, (x, 282), (x, 318), 0, 2); _cv.line(im, (x, 300), (x + 18, 300), 0, 2); _cv.line(im, (x + 18, 286), (x + 18, 316), 0, 2)
+        if busy:
+            _cv.ellipse(im, (500, 300), (78, 58), 0, 0, 360, 0, 18)
+        return np.repeat(im[..., None], 3, 2)
+    _bal = [b[4] for b in _rooms.find(_sketch(False))["bubbles"]]
+    chk("...a sketched balloon with a gap in its line, on empty paper", len(_bal) == 1 and _bal[0][2] - _bal[0][0] > 100, _bal)
+    chk("...but not with a drawing all round it, like a face in its hair", not [b for b in _rooms.find(_sketch(True))["bubbles"] if b[4][2] - b[4][0] < 160])
+    chk("...a loose end reaches only what lies straight ahead",
+        _rooms._bridged(np.pad(np.ones((3, 40), bool), ((30, 30), (30, 30)))).sum() == 120)
+    chk("...an empty white page has no bubble", not _rooms.find(np.full((1600, 1130, 3), 255, np.uint8))["bubbles"])
+    chk("...and its counted table fits its measures", len(_rooms.table()) == len(_rooms.NAMES), len(_rooms.table()))
     _two = [(589, 173, 869, 482), (692, 172, 946, 476)]
     _dia = [(729, 86, 818, 292), (784, 76, 840, 193)]
     chk("two pieces covering each other over one text are no halves, two with a text each are",
         len(_mb._halves(_two, [(619, 48, 899, 452)])) == 1
         and _mb._halves(_dia, [(747, 98, 797, 282), (791, 98, 825, 183)]) == _dia)
-    _hang = _round | ((abs(_y - 100) < 3) & (_x > 160)) | (_x > 290)
-    _cut = _ours._body(_hang, 0, 0, [(60, 60, 120, 140)])
-    chk("a bubble's room ends where only a thin line goes on",
-        not _cut[:, 200:].any() and _cut[_round].mean() > 0.97)
     chk("two versions offered: the first counts, real brackets stay",
         [exchange._one_version(*q) for q in (("ごしごし．．．", "Rubbing... (or grinding...)"), ("やめません．．．？", "Not stopping...? / Won't stop...?"),
                                              ("民家（小）", "House (small)"), ("半分", "1 / 2"), ("はい", "Yes, now or never."))]

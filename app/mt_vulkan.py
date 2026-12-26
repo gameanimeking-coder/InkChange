@@ -127,7 +127,7 @@ def session(path, label=None, dims=None):
     {"batch": 1, "height": 640, "width": 640}. With every size known up
     front, ONNX Runtime works the shape arithmetic out ONCE at load time;
     left flexible, those small ops run on the CPU on every call (measured
-    2026-12-20: 5-6% of op time; fixed: 0, and bubble model A 76 -> 52 ms).
+    2026-12-20: 5-6% of op time; fixed: 0).
     """
     import onnxruntime as ort
     label = label or os.path.basename(path)

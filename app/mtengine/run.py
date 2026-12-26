@@ -636,7 +636,7 @@ class Engine:
 
     def _let_go(self, *models: str) -> None:
         """Baseline: take models off the graphics card once their step is
-        done. "bubbles" are the typesetter's two bubble models."""
+        done."""
         if not self.low_memory:
             return
         self.release(*(name for name in models if name not in self.keep))
@@ -647,12 +647,7 @@ class Engine:
         import gc
 
         for name in models:
-            if name == "bubbles":
-                import mt_bubbles
-
-                mt_bubbles._SESS.clear()
-            else:
-                self.__dict__.pop(name, None)
+            self.__dict__.pop(name, None)
         gc.collect()
 
     def close(self) -> None:
@@ -1040,7 +1035,7 @@ class Engine:
                 tails.dashes(rgb, regions, raw_mask, self.log.info, found, self.reader)
                 mt_colours.recolour(regions, units)
                 page.regions = regions
-        self._let_go("reader", "panel_finder", "bubbles")
+        self._let_go("reader", "panel_finder")
         page.step = "joined"
 
     def guarded(self, work: Callable[[], None]) -> bool:
@@ -1228,7 +1223,6 @@ class Engine:
                         f"expected {rgb.shape}"
                     )
 
-            self._let_go("bubbles")
             return PageResult(rendered, regions)
 
         except (mt_vulkan.GpuUnavailable, TranslatorSetupError):

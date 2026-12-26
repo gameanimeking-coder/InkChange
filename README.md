@@ -50,7 +50,7 @@ About 35,000 lines of Python. No PyTorch, no CUDA, no ROCm: all models run throu
 | Part | What it does |
 |---|---|
 | **InkChange Engine** | Runs the book from the first look to the finished page. Its memory of the book never reaches the next one. |
-| **InkChange Lines** | Finds panels, and helps two trained models to find bubbles, with straight lines. Plain code, nothing trained. |
+| **InkChange Lines** | Finds the panels and the speech bubbles with straight lines. Plain code, no trained model. |
 | **InkChange Lettering** | Fits the words into the real outline of a bubble, not into a box: splits, stacked letters, hearts, two texts in one bubble. |
 | **InkChange Clean** | Lays all pages of a book over each other. What is there every time is the website's stamp, to the pixel. |
 | **InkChange Font** | Our own comic font in four widths, Latin and Russian. Drawn by code. |
@@ -60,7 +60,7 @@ The models that read, erase and translate were made by others. All of them, with
 
 ### InkChange Lines
 
-Put a point anywhere on the page and draw a straight line from it. It goes on until it meets something. Note the place, go on or bounce off like a ball, and do it again from thousands of points. Lines that run free from one edge of the page to the other lie outside the panels. A closed room with text in it is a bubble.
+Put a point anywhere on the page and draw a straight line from it. It goes on until it meets something. Note the place, go on or bounce off like a ball, and do it again from thousands of points. Lines that run free from one edge of the page to the other lie outside the panels. A closed room is a place the lines can not leave. Whether it is a bubble is then measured: how round its outline is, how clean its paper, whether letters stand in it.
 
 The idea came from watching how a page is built, not from a paper. Lines like these are well known in other fields, though, and these are the closest relatives we found:
 
@@ -81,6 +81,7 @@ This is version 1.0, made by one person with AI coding assistants, and tried on 
 
   Since 1.0.3 the app counts what is really on the paper before it believes the reader: letters are uneven strokes, a printed pattern is an even grid. That wall now stays as it was drawn. Another kind of drawing may still fool it.
 - **Nicks and stray marks.** The outline of a bubble can lose a few pixels. The one above the "BUT" in the same picture is repaired since 1.0.4; pointed folds and spikes of the line can still suffer. A stroke of the letter ふ used to be taken for a heart and stayed in the bubble; that is repaired since 1.0.4 as well.
+- **Very small and sketched bubbles.** Since our own code finds the bubbles, some very small ones are missed, mostly when a letter touches the line, and some whose line has wide gaps. A tiny sound can then stay Japanese, or the English crosses the line. Now and then a face or a frame is taken for a bubble.
 - **Repairs you can see.** Strong dotted grey under a text can come out too dark or a little soft.
 - **Sounds** drawn into the artwork stay Japanese. That is on purpose, but it means a page is not fully translated.
 - **The translation itself.** The built-in AI is small. It gets jokes, and who is speaking, wrong. Do not take it for a professional translation. A big AI of your choice does better, but costs money and sends the text to its maker.
@@ -88,7 +89,7 @@ This is version 1.0, made by one person with AI coding assistants, and tried on 
 - **NVIDIA and Intel cards:** the app is made for them, but it has **never run on a real one**. We only made our AMD card act weaker: no half precision, like the GTX 10 series, and memory blocks of 1 GB, like Intel chips. That worked. If you have such a card, please [tell us](https://github.com/gameanimeking-coder/InkChange/issues) how it goes, also when it works. Options, About, **Copy the Details** gives you what to paste.
 - **Not tried:** Windows 10, and every manga that is not one of our four test books.
 
-**The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. The bubble model and the reader come first: together they made up the invented sentences. (This page used to blame the text finder. We measured it, and it was not the cause.) Most of the small lettering is a fault in our own code, and ours to fix. This is a plan, not a promise.
+**The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. Panels and speech bubbles are done. Next is the text finder, then the reader. (The invented sentences came from the old bubble model and the reader together. This page once blamed the text finder; we measured it, and it was not the cause.) Most of the small lettering is a fault in our own code, and ours to fix. This is a plan, not a promise.
 
 If a page comes out badly, [tell us](https://github.com/gameanimeking-coder/InkChange/issues). Say which page, but please do not upload whole books.
 
@@ -98,7 +99,7 @@ Please read these with care. They come from **our own tests with our own checkin
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_lines_dark.svg"><img src="docs/page/chart_lines_light.svg" alt="InkChange Lines against a trained model: erasing 99.4 and 99.5, 99.6 and 99.6, 97.7 and 97.4 percent; lettering 75.7 and 76.1, 91.9 and 92.1, 74.6 and 74.5 percent"></picture>
 
-This is a draw, not a win. Our plain code took the place of one trained model, the one for panels, whose licence did not fit a free app. It does as well, never more than 0.4 points apart. Finding text, checking bubbles, reading, erasing and translating are still done by trained models that others made. Books 1 and 3 have tiny, crowded bubbles; that is where the lettering is weakest.
+This is a draw, not a win. Our plain code took the place of one trained model, the one for panels, whose licence did not fit a free app. It does as well, never more than 0.4 points apart. Since then it has replaced the two trained bubble models as well (table below). Finding text, reading, erasing and translating are still done by trained models that others made. Books 1 and 3 have tiny, crowded bubbles; that is where the lettering is weakest.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_better_dark.svg"><img src="docs/page/chart_better_light.svg" alt="Bubble outlines within one pixel: 26 to 30 percent before, 94 to 96 now. Fine detail kept: 62 to 88, 65 to 88 and 58 to 87 percent"></picture>
 
@@ -112,7 +113,7 @@ This is a draw, not a win. Our plain code took the place of one trained model, t
 |---|---|
 | Whole book of 188 pages drawn again from nothing but the lines | 181 pages at least 99.5% the same |
 | Website stamps in that book | both stamps found on all pages; no false alarm in the three books without stamps. It is the only book with stamps we have tried |
-| Bubbles, 185 on 25 pages counted by eye | missed 27 before, 3 now; wrong 5 before, 0 now. The finder was tuned on these pages |
+| Speech bubbles, our code against the trained model it replaced. 14 pages kept sealed until it was finished, 84 bubbles, sorted by eye | our code finds 82 and calls 7 other places a bubble; the trained model found 80, with 6 wrong. Not quite a fair race: the list was made from closed rooms our own lines had found, so bubbles without a closed outline are missing from it. Very small bubbles, 30 to 50 pixels wide, are where our code still misses some that the old models found |
 | Meaning of the built-in AI, 151 lines | about 96% right, judged by another AI, not by a translator |
 | Checks before every release | more than 1,000 small automatic ones. They catch what broke before, not what nobody has thought of |
 
