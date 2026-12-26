@@ -66,6 +66,27 @@ def is_kept(stroke):
     return bool(notch >= 0.22 * h and w >= h)
 
 
+def of_a_letter(i, stats):
+    """Is this "heart" the left stroke of a printed fu, bu or pu? Of all kana and 150 kanji in six
+    fonts only these three have a stroke that passes is_kept (2026-12-26), and it stayed in the
+    bubble. A stroke alone can not be told from a small heart, not by size, thickness or symmetry;
+    but the letter's others stand round it: a big one beside it, one of its own size beyond that,
+    one above. stats: connectedComponentsWithStats; measured in widths of the stroke."""
+    x, y, w, h = (stats[:, k].astype(float) for k in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
+    unit = max(1.0, w[i])
+    dx, dy = ((x + w / 2) - (x[i] + w[i] / 2)) / unit, ((y + h / 2) - (y[i] + h[i] / 2)) / unit
+    size = np.maximum(w, h) / unit
+    size[0] = 0                                        # the paper
+    size[i] = 0
+
+    def there(x1, x2, y1, y2, least, most):
+        return bool(((dx >= x1) & (dx <= x2) & (dy >= y1) & (dy <= y2) & (size >= least) & (size <= most)).any())
+    # Printed from 16 to 88 px they stand within 0.4 of each other. Wider limits took one of 410
+    # real pieces for a letter, a heart with three strokes near it by chance.
+    return (there(0.9, 1.6, -0.75, -0.2, 1.7, 2.7) and there(2.0, 3.0, -0.75, -0.1, 0.75, 1.35)
+            and there(0.9, 1.6, -2.5, -1.6, 0.75, 1.35))
+
+
 def find(rgb):
     """The black hearts on a piece of a page -> [(x1, y1, x2, y2, mask)]"""
     dark = (cv2.cvtColor(np.ascontiguousarray(rgb[..., :3]), cv2.COLOR_RGB2GRAY) < 110).astype(np.uint8)
@@ -76,7 +97,7 @@ def find(rgb):
         if area < 25 or x == 0 or y == 0 or x + w >= dark.shape[1] or y + h >= dark.shape[0]:
             continue
         stroke = lab[y:y + h, x:x + w] == i
-        if is_kept(stroke):
+        if is_kept(stroke) and not of_a_letter(i, st):
             mask = np.zeros(dark.shape, bool)
             mask[y:y + h, x:x + w] = stroke
             out.append((x, y, x + w, y + h, mask))

@@ -1564,14 +1564,14 @@ def find_hearts(orig, box, pad=0.1, letters=True, black=True):
     glyphs = []          # every other ink shape of the line (letters)
     dark = []            # black hearts
     black = black and _flag("MT_TS_BLACK_HEARTS", "1")
-    from mt_hearts import is_kept
+    from mt_hearts import is_kept, of_a_letter
     for i in range(1, n):
         x, y, w, h, area = (int(v) for v in st[i])
         if area < 25 or x == 0 or y == 0 or x + w >= sub.shape[1] or y + h >= sub.shape[0]:
             continue
         comp = lab[y:y + h, x:x + w] == i
         if not colour[y:y + h, x:x + w][comp].mean() > 0.5:
-            if black and is_kept(comp):
+            if black and is_kept(comp) and not of_a_letter(i, st):
                 dark.append((x, y, w, h, comp))        # it may stand between the words too
             else:
                 glyphs.append((x, y, x + w, y + h))    # black glyphs are text

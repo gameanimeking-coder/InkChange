@@ -9,7 +9,7 @@ Ink, because most manga is drawn with it. Change, because the words are changed 
 |---|---|
 | ![A Japanese manga page about a cat](docs/page/cat_before.png) | ![The same page in English](docs/page/cat_after.png) |
 
-<sub>Straight from the app, not touched up, but a kind example. The page was drawn by code and is easier than a real one. The first sentence was reworded, because a stray mark stayed under the first version. A second page came out worse at first: [see below](#what-still-goes-wrong).</sub>
+<sub>Straight from the app, not touched up, but a kind example. The page was drawn by code and is easier than a real one. The first sentence was reworded, because a stray mark stayed under the first version (repaired since 1.0.4). A second page came out worse at first: [see below](#what-still-goes-wrong).</sub>
 
 ## Download
 
@@ -80,7 +80,7 @@ This is version 1.0, made by one person with AI coding assistants, and tried on 
 | ![A black cat on a dotted background](docs/page/fault_before.png) | ![The same with an invented sentence left of the cat](docs/page/fault_after.png) |
 
   Since 1.0.3 the app counts what is really on the paper before it believes the reader: letters are uneven strokes, a printed pattern is an even grid. That wall now stays as it was drawn. Another kind of drawing may still fool it.
-- **Nicks and stray marks.** The outline of a bubble can lose a few pixels (above the "BUT" in the same picture). Now and then a small stroke of a letter is taken for a heart and stays in the bubble.
+- **Nicks and stray marks.** The outline of a bubble can lose a few pixels. The one above the "BUT" in the same picture is repaired since 1.0.4; pointed folds and spikes of the line can still suffer. A stroke of the letter ふ used to be taken for a heart and stayed in the bubble; that is repaired since 1.0.4 as well.
 - **Repairs you can see.** Strong dotted grey under a text can come out too dark or a little soft.
 - **Sounds** drawn into the artwork stay Japanese. That is on purpose, but it means a page is not fully translated.
 - **The translation itself.** The built-in AI is small. It gets jokes, and who is speaking, wrong. Do not take it for a professional translation. A big AI of your choice does better, but costs money and sends the text to its maker.
@@ -88,7 +88,7 @@ This is version 1.0, made by one person with AI coding assistants, and tried on 
 - **NVIDIA and Intel cards:** the app is made for them, but it has **never run on a real one**. We only made our AMD card act weaker: no half precision, like the GTX 10 series, and memory blocks of 1 GB, like Intel chips. That worked. If you have such a card, please [tell us](https://github.com/gameanimeking-coder/InkChange/issues) how it goes, also when it works. Options, About, **Copy the Details** gives you what to paste.
 - **Not tried:** Windows 10, and every manga that is not one of our four test books.
 
-**The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. The bubble model and the reader come first: together they made up the invented sentences. (This page used to blame the text finder. We measured it, and it was not the cause.) The stray marks and most of the small lettering are faults in our own code, and are ours to fix. This is a plan, not a promise.
+**The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. The bubble model and the reader come first: together they made up the invented sentences. (This page used to blame the text finder. We measured it, and it was not the cause.) Most of the small lettering is a fault in our own code, and ours to fix. This is a plan, not a promise.
 
 If a page comes out badly, [tell us](https://github.com/gameanimeking-coder/InkChange/issues). Say which page, but please do not upload whole books.
 

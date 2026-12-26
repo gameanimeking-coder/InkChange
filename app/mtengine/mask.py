@@ -617,6 +617,7 @@ def _spare_lines(image, mask, letters, regions, det):
     boxes = [_box_of(r) for r in regions]
     of = [mt_bubbles.bubble_of(b, det) for b in boxes]
     ring = np.ones((25, 25), np.uint8)
+    exact = det.get("exact") or ()
     for i in sorted(set(of) - {None}):
         own = [r for r, j in zip(regions, of) if j == i]
         if any(getattr(r, "_mt_on_art", False) or getattr(r, "_mt_outlined", None) for r in own):
@@ -631,7 +632,7 @@ def _spare_lines(image, mask, letters, regions, det):
         paper = _paper(part, shape)
         if paper is None:
             continue
-        paper = paper[0]
+        paper, _colour, away = paper
         text = np.zeros_like(shape)
         for r in own:
             for p in (*r.lines, *getattr(r, "_mt_ruby", ())):
@@ -640,11 +641,36 @@ def _spare_lines(image, mask, letters, regions, det):
         if not text.any() or (text & paper).sum() < 0.85 * text.sum():
             continue                             # not sure where the paper ends
         spare = (cv2.dilate(shape.astype(np.uint8), ring) > 0) & ~paper
-        spare &= cv2.dilate((letters[at] & text).astype(np.uint8), np.ones((3, 3), np.uint8)) == 0
+        line = None
+        if i < len(exact) and exact[i]:
+            # The text finder's marks are blurred and lay over the drawn line above a big letter: a
+            # corner of it was erased, cut off straight where the text's box ends (2026-12-26). Taken
+            # out of the marks themselves, for mt_typeset cleans up with them as well.
+            line = _drawn_line(away > 40, shape)
+            letters[at][line] = False
+        guard = cv2.dilate((letters[at] & text).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        if line is not None:                     # its soft edge as well
+            guard &= shape | (cv2.dilate(line.astype(np.uint8), np.ones((3, 3), np.uint8)) == 0)
+        spare &= ~guard
         for b, j in zip(boxes, of):              # what belongs to other texts stays as it is
             if j != i:
                 spare[max(0, b[1] - 12 - Y):max(0, b[3] + 12 - Y), max(0, b[0] - 12 - X):max(0, b[2] + 12 - X)] = False
         mask[at][spare] = 0
+
+
+def _drawn_line(ink, shape):
+    """The line a traced bubble is drawn with: one stroke that runs along a good part of its edge,
+    outside it. Not a letter the edge happens to cut (new manga 79: two bubbles in one, no line
+    between them), and not a letter that hangs on the line."""
+    full = shape.astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+    if count < 2:
+        return np.zeros_like(shape)
+    edge = (cv2.dilate(full, np.ones((3, 3), np.uint8)) > 0) & ~shape
+    touch = np.bincount(labels[edge & ink], minlength=count)
+    line = touch >= 0.2 * max(1, int(edge.sum()))
+    line[0] = False
+    return line[labels] & ~shape
 
 
 def _paper(part, shape):

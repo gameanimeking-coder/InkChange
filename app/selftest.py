@@ -1672,6 +1672,56 @@ def test_installer():
         os.environ.update({n: v for n, v in old.items() if v is not None})
 
 
+def test_heart_or_letter():
+    """The left stroke of a printed fu has the shape of a heart. A heart stays, a letter goes."""
+    import cv2
+    import numpy as np
+    import mt_hearts
+    page = np.full((160, 260, 3), 255, np.uint8)
+
+    def heart(x, y, k=1.0):
+        for dx in (-4, 4):
+            cv2.circle(page, (int(x + dx * k), int(y)), int(4.6 * k), (0, 0, 0), -1)
+        cv2.fillPoly(page, [np.array([[x - 8.3 * k, y + 1.5 * k], [x + 8.3 * k, y + 1.5 * k], [x, y + 11 * k]], np.int32)], (0, 0, 0))
+    heart(60, 100)
+    alone = mt_hearts.find(page)
+    chk("a small black heart is found", len(alone) == 1, len(alone))
+    w = alone[0][2] - alone[0][0]
+    mx, my = (alone[0][0] + alone[0][2]) / 2, (alone[0][1] + alone[0][3]) / 2
+
+    def stroke(dx, dy, wide, high):
+        a, b = mx + dx * w, my + dy * w
+        cv2.rectangle(page, (int(a - wide * w / 2), int(b - high * w / 2)), (int(a + wide * w / 2), int(b + high * w / 2)), (0, 0, 0), -1)
+    stroke(1.25, -0.45, 0.8, 2.1)
+    stroke(1.25, -2.05, 1.0, 0.8)
+    chk("...beside two strokes it is still one", len(mt_hearts.find(page)) == 1)
+    stroke(2.45, -0.4, 0.85, 1.0)
+    chk("with all three other strokes of a fu it is a letter", mt_hearts.find(page) == [])
+    heart(200, 100)
+    chk("a heart further on stays", len(mt_hearts.find(page)) == 1)
+
+
+def test_drawn_line():
+    """The line of a bubble is not erased with the letter under it."""
+    import cv2
+    import numpy as np
+    from mtengine import mask
+    shape = np.zeros((260, 200), np.uint8)
+    cv2.ellipse(shape, (100, 130), (80, 110), 0, 0, 360, 1, -1)
+    page = np.zeros_like(shape)
+    cv2.ellipse(page, (100, 130), (82, 112), 0, 0, 360, 1, 3)
+    around = page > 0
+    page[60:64, 70:130] = page[60:110, 98:102] = 1                       # a letter inside
+    line = mask._drawn_line(page > 0, shape > 0)
+    chk("the line round a bubble is known as its line", (line & around).sum() > 0.7 * (around & (shape == 0)).sum() and not line[60:110, 70:130].any())
+    page[14:40, 98:102] = 1                                              # one that hangs on the line
+    line = mask._drawn_line(page > 0, shape > 0)
+    chk("a letter hanging on the line is still a letter", not (line & (shape > 0)).any())
+    cut = np.zeros_like(shape)
+    cut[100:104, 160:198] = cut[90:130, 176:180] = 1                      # the edge runs through a letter, no line there
+    chk("a letter cut by the edge is no line", not mask._drawn_line(cut > 0, shape > 0).any())
+
+
 def main():
     print("=" * 62)
     print("  INKCHANGE - full self test")
@@ -1691,6 +1741,8 @@ def main():
     extra += finish_suite("varied pages", "mt_typeset_stress.py", start_suite("mt_typeset_stress.py"))
     test_console_encoding()
     test_installer()
+    test_drawn_line()
+    test_heart_or_letter()
     test_settings_round_trip(src)
     test_widget_vars(src)
     test_grid_rows(src)
