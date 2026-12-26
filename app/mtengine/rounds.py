@@ -27,7 +27,7 @@ def settings(engine):
             # only how the English is drawn and saved: a new letter size read the whole book again
             "MT_FILL", "MT_MIN_FONT", "MT_TS_UPPER", "MT_TS_SCALE", "MT_TS_MIN_FONT", "MT_TS_FIXED", "MT_TS_OFFSET",
             "MT_TS_SHRINK", "MT_TS_GROW", "MT_TS_NOWM", "MT_TYPESET", "MT_LOSSLESS_WEBP", "MT_CARD"}
-    return (engine.config["detector"], engine.target_lang, bool(os.environ.get("MT_TS_DUMP", "").strip()),
+    return (engine.config["detector"], "our finder", engine.target_lang, bool(os.environ.get("MT_TS_DUMP", "").strip()),
             sorted((k, v) for k, v in os.environ.items() if k.startswith("MT_") and k not in skip))
 
 
@@ -70,6 +70,9 @@ class Book:
                 page = Page()
             engine.log.info("Reading the book (%s): %d of %d" % (name, n, len(jobs)))
             self.now = self.keys[job]
+            if step == "new":
+                after = jobs[n] if n < len(jobs) else None
+                engine.next_picture = (lambda j: lambda: self.load(j))(after) if after is not None and after not in self.keys else None
             if not engine.guarded(lambda: work(picture, page)):
                 page = Page()                              # this one goes the old way, by itself
                 page.step = "failed"

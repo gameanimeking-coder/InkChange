@@ -151,7 +151,18 @@ def _unit(image, box, text, ink):
     return u
 
 
-def complete(image, units, added, raw_mask, reader, log=lambda s: None, whole=None, drawn=None, names=(), aside=None):
+def behind(box, over, what):
+    """Does this writing stand over a person (or scenery)? over: [(box, {"person", "scenery"})] of finder.py"""
+    x1, y1, x2, y2 = box
+    on = all_ = 0
+    for (a, b, c, d), kinds in over:
+        n = max(0, min(x2, c) - max(x1, a)) * max(0, min(y2, d) - max(y1, b))
+        all_ += n
+        on += n if what in kinds else 0
+    return on > 0.5 * max(1, all_)
+
+
+def complete(image, units, added, raw_mask, reader, log=lambda s: None, whole=None, drawn=None, names=(), aside=None, over=()):
     """The page's units with every bubble read -> units (whole gets
     (box, text, ink) of the bubbles read as one; mask.erase uses the ink).
     drawn gets what is left as drawn, for the Manual window.
@@ -164,11 +175,24 @@ def complete(image, units, added, raw_mask, reader, log=lambda s: None, whole=No
     if not det:
         return [u for u in units if not any(id(m) in added for m in u.members)]
     kept, impacts = [], []
+    usual = [u.font_size for u in units if mt_bubbles.bubble_of(_box(u), det) is not None]
+    usual = float(np.median(usual)) if usual else 0.0
+
+    def in_the_picture(u, box):
+        """Writing outside the bubbles that our own finder found and that is no speech: a sound by the dictionary, one
+        Latin letter by itself (a scrap), a cry drawn large or over a person. The artist's stay (the user's choice)"""
+        t = mt_moans.bare(u.text)
+        if mt_moans.is_drawn(u.text) or re.fullmatch(r"[A-Za-zＡ-Ｚａ-ｚ0-9０-９]", t):
+            return True
+        large = usual and u.font_size > 1.6 * usual
+        if large and len(t) <= 3 and re.fullmatch(r"[ぁ-ゖァ-ヺー]+", t) and (behind(box, over, "person") or behind(box, over, "scenery")):
+            return True
+        return mt_moans.is_moan(u.text) and bool(large or behind(box, over, "person"))
     for u in units:
         box, new = _box(u), all(id(m) in added for m in u.members)
         inside = mt_bubbles.bubble_of(box, det) is not None
         named = u.prob >= 0.8 and re.sub(r"[^\w]", "", u.text) in names
-        if not inside and not named and (mt_moans.is_sound(u.text) or (new and not (_KANJI.search(u.text) and u.prob >= 0.8))):
+        if not inside and not named and (mt_moans.is_sound(u.text) or (over and in_the_picture(u, box)) or (new and not (_KANJI.search(u.text) and u.prob >= 0.8))):
             log("left as drawn (a sound in the artwork): %s" % u.text)
             had = len(drawn)
             sounds.note(drawn, u)

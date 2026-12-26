@@ -362,6 +362,8 @@ def complete(image, regions, det, reader, raw_mask, log=lambda s: None):
     for i, r in enumerate(regions):
         if not _core(r.text) or mt_bubbles.bubble_of(boxes[i], det) is not None:
             continue
+        if getattr(r, "_mt_person", False):          # what goes on there is a face as easily as a letter
+            continue
         others = [b for k, b in enumerate(boxes) if k != i]
         jobs += [(i, b, q, size, others) for b, q, size in _candidates(seen[lit[i]], boxes[i], others)]
     if not jobs:
@@ -539,48 +541,11 @@ def agreed(text, again):
     return best
 
 
-def _enlarged(image, box, blocked, detector):
-    """The finder once more, on this spot only and enlarged -> (its lines on the
-    page that belong to the text at `box`, their mask, its corner)."""
-    pad = max(110, int(0.7 * max(box[2] - box[0], box[3] - box[1])))
-    x, y = max(0, box[0] - pad), max(0, box[1] - pad)
-    crop = np.ascontiguousarray(image[y:box[3] + pad, x:box[2] + pad, :3])
-    k = min(4.0, 1000.0 / max(crop.shape[:2]))
-    lines, raw = detector.detect(cv2.resize(crop, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), size=1024)
-    area = lambda q: max(0, q[2] - q[0]) * max(0, q[3] - q[1])
-    both = lambda p, q: area((max(p[0], q[0]), max(p[1], q[1]), min(p[2], q[2]), min(p[3], q[3])))
-    free = []
-    for ln in lines:
-        ln.pts = np.round(np.asarray(ln.pts) / k + (x, y)).astype(np.int64)
-        for name in ("xyxy",):
-            ln.__dict__.pop(name, None)
-        q = (*ln.pts.min(axis=0).tolist(), *ln.pts.max(axis=0).tolist())
-        if not blocked(q) and area(q):
-            free.append((ln, q))
-    mine = [f for f in free if both(f[1], box) > 0.25 * min(area(f[1]), area(box))]
-    grew = bool(mine)
-    while grew:                                  # the columns beside it
-        grew = False
-        for f in free:
-            if any(f is m for m in mine):
-                continue
-            a = min(f[1][2] - f[1][0], f[1][3] - f[1][1])
-            for _ln, q in mine:
-                b = min(q[2] - q[0], q[3] - q[1])
-                gap = max(max(f[1][0], q[0]) - min(f[1][2], q[2]), max(f[1][1], q[1]) - min(f[1][3], q[3]))
-                if gap < 0.5 * b and 0.6 < a / max(1.0, b) < 1.7:
-                    mine.append(f)
-                    grew = True
-                    break
-    return [m[0] for m in mine], cv2.resize(raw, (crop.shape[1], crop.shape[0]), interpolation=cv2.INTER_AREA), (x, y)
+def second_look(image, regions, det, reader, log=lambda s: None):
+    """-> the regions, without drawings taken for text: short ones outside the bubbles are read three times more.
 
-
-def second_look(image, regions, det, reader, detector, raw_mask, log=lambda s: None):
-    """-> the regions, without drawings taken for text; short texts outside the bubbles
-    found only in part are whole now. detector: a function that gives the text finder.
-
-    Scrawled remarks are small for the finder on a whole page: of a six letter one it
-    saw two, and MIN stood beside the rest (page 100)."""
+    The finder is not asked again for them: ours goes over every spot several times by itself. The borrowed one
+    before it saw two letters of a scrawled remark of six (page 100)."""
     import mt_bubbles
     if not det or not regions:
         return regions
@@ -600,42 +565,11 @@ def second_look(image, regions, det, reader, detector, raw_mask, log=lambda s: N
     for n, i in enumerate(jobs):
         r, b = regions[i], boxes[i]
         said = verdict(r.text, list(zip(texts[3 * n:3 * n + 3], sure[3 * n:3 * n + 3])))
-        if said == "drawing":
+        if said in ("drawing", "doubt"):
             gone.add(i)
-        elif said not in ("fine", "doubt"):
+        elif said != "fine":
             log("read again: %s -> %s" % (r.text, said))
             r.text = said
-        if said == "drawing" or (said == "fine" and len(_core(r.text)) > 4):
-            continue
-        others = [q for k, q in enumerate(boxes) if k != i and k not in gone]
-
-        def blocked(q):
-            size = max(1, (q[2] - q[0]) * (q[3] - q[1]))
-            return mt_bubbles.bubble_of(q, det) is not None or any(
-                max(0, min(q[2], o[2]) - max(q[0], o[0])) * max(0, min(q[3], o[3]) - max(q[1], o[1])) > 0.3 * size for o in others)
-        lines, raw, (x, y) = _enlarged(image, b, blocked, detector())
-        if not lines:
-            if said == "doubt":
-                gone.add(i)
-            continue
-        units = [u for u in reader.read(image, lines) or [] if _core(u.text)]
-        text, prob = "".join(u.text.strip() for u in units), min((float(u.prob) for u in units), default=0.0)
-        if len(_core(text)) < max(3, 1.5 * len(_core(r.text))) or prob < 0.9:
-            continue
-        log("found only in part: %s -> %s" % (r.text, text))
-        r.text, r.prob, r._mt_prob = text, prob, prob
-        r.lines = np.array([ln.pts for ln in lines], np.int64).reshape(-1, 4, 2)
-        for name in ("xyxy", "xywh", "center"):
-            r.__dict__.pop(name, None)
-        boxes[i] = tuple(int(v) for v in r.xyxy)
-        full = np.zeros(image.shape[:2], np.uint8)
-        full[y:y + raw.shape[0], x:x + raw.shape[1]] = raw
-        only = np.zeros_like(full)
-        cv2.fillPoly(only, list(r.lines.astype(np.int32)), 255)
-        full[only == 0] = 0
-        if raw_mask.shape[:2] != full.shape:
-            full = cv2.resize(full, (raw_mask.shape[1], raw_mask.shape[0]), interpolation=cv2.INTER_AREA)
-        np.maximum(raw_mask, full, out=raw_mask)
     for i in sorted(gone):
         log("a drawing, no text: %s" % regions[i].text)
     return [r for i, r in enumerate(regions) if i not in gone]

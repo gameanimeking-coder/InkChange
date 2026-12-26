@@ -690,6 +690,7 @@ class App(mt_screens.Screens):
         # every line of every page (27% of pixels altered on an untouched page).
         self.lossless_var = tk.BooleanVar(value=self.settings.get("lossless_output", True))
         self.autowm_var = tk.BooleanVar(value=self.settings.get("auto_wm", True))
+        self.wmtext_var = tk.StringVar(value=str(self.settings.get("watermark_text", "") or ""))
         self.wm_fill_var = tk.StringVar(value=self._choice("wm_fill", WM_FILLS, 0))
         self.box_status = tk.StringVar(value="")
         self.steady_var = tk.BooleanVar(value=self.settings.get("steady", True))
@@ -1250,13 +1251,13 @@ class App(mt_screens.Screens):
             "inpsize": self.inpsize_var.get(),
             "mask_dilation": self._num(self.maskdil_var, 10, int, 0, 200), "erase_margin_default": True,
             "lossless_output": bool(self.lossless_var.get()),
-            "auto_wm": bool(self.autowm_var.get()), "wm_fill": self.wm_fill_var.get(),
+            "auto_wm": bool(self.autowm_var.get()), "watermark_text": self.wmtext_var.get().strip(), "wm_fill": self.wm_fill_var.get(),
             "steady": bool(self.steady_var.get()), "use_gpu": bool(self.gpu_var.get()),
             "card": "saving" if self.card_var.get() == self.CARDS[1] else "strong",
             "look_for_updates": bool(self.update_var.get()),
             "tray_told": bool(self.settings.get("tray_told")),
             "panels": [n for n in self.PANELS if self.panel_vars[n].get()], "show_log": False, "close_to_tray": bool(self.tray_var.get()),
-            "sec_per_page": self.settings.get("sec_per_page"),
+            "pace": self.settings.get("pace") or {},
             "providers": self._providers(),
         }
 
@@ -1331,6 +1332,7 @@ class App(mt_screens.Screens):
             # saved so a page can be re-worded and re-lettered by hand
             env["MT_TS_DUMP"] = self._manual_dir()
             env["MT_TS_NOWM"] = "1" if self.autowm_var.get() else "0"
+        env["MT_WATERMARK"] = self.wmtext_var.get().strip()
         env["MT_RESULT_DIR"] = RESULT_DIR
         env.setdefault("MT_READ_DIR", os.path.join(SHELF, "cache", "reading"))
         env.pop("MT_LOSSLESS_WEBP", None)
@@ -1525,7 +1527,7 @@ class App(mt_screens.Screens):
             self.notice("The folder to save to cannot be used: %s" % out_dir, bad=True)
             return
         sizes = [len(b.pages) for b in self.books]
-        self.run = {"books": list(self.books), "progress": mt_screens.Progress(sizes), "began": time.time(), "book": 0,
+        self.run = {"books": list(self.books), "progress": self.new_pace(sizes), "began": time.time(), "book": 0,
                     "what": "Getting Ready\u2026", "picture": self.books[0].pages[0], "reading": True}
         self.mode = "running"
         self.notice()
@@ -1590,6 +1592,8 @@ class App(mt_screens.Screens):
             if self._needs_key_missing(self._tkey()) or not self._builtin_ready(self._tkey()):
                 return
             self.run["began"] += time.time() - self.paused
+            if "progress" in self.run:
+                self.run["progress"].paused(time.time() - self.paused)
             if self.run.get("translating"):          # the pause is no work: measure the pages anew
                 self.run["translating"] = None
             self._new_job = self._job(self.items, "", False)
@@ -2054,6 +2058,17 @@ class App(mt_screens.Screens):
                 self.log_queue.put(("__READING__", m.group(1), int(m.group(2)), int(m.group(3))))
                 self._was_read += m.group(1) == "reading it"
                 timings, cur, t0 = [], None, time.time()
+            if "Performance: " in line:
+                import mt_hardware                   # here, for the answer can take a second
+                try:
+                    card = (mt_hardware.gpu() or {}).get("name") or ""
+                except Exception:                    # not every card says it
+                    card = ""
+                self.log_queue.put(("__POWER__", "Performance: full" in line, card))
+            if "translator is loading" in line:
+                self.log_queue.put(("__AI_LOADS__",))
+            elif "translator ready" in line:
+                self.log_queue.put(("__AI_READY__",))
             if "The book is read." in line:
                 self.log_queue.put(("__READ__",))
             if re.search(r"\b(ERROR|Error)\b", line):

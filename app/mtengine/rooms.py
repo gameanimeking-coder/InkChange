@@ -38,6 +38,7 @@ WAYS = ((1, 0), (2, 0), (1, 2, False), (2, 1), (1, 4), (1, 8), BRIDGES)   # (pag
 # False: the edges of the panels are no walls. They cut a bubble in two that lies across two panels
 GAP = 9                                            # a loose end of a line reaches over a gap of this many pixels
 FREE = 0.15                                        # share of ink just outside: the balloon 0.01, faces 0.43 and 0.49
+SILENT = -2.0                                      # evidence for letters in it: less, and no marks either, is no bubble
 SMALL = 0.006                                     # share of the page: what is looked for on the enlarged one
 NAMES = ("round", "even paper", "fills its hull", "pieces of ink", "ink in the middle", "share of ink", "white paper")
 _TABLE = None
@@ -210,7 +211,12 @@ def _tips(ink, r=6):
     """The loose ends of lines: (x, y, direction). On a small ring round an end the line is met once"""
     turn = np.arange(24) * 2 * np.pi / 24
     h, w = ink.shape
-    ys, xs = np.nonzero(ink)
+    # how much of its ring is ink, for all points at once; only where it is little can a line end
+    round_ = np.zeros((2 * r + 1, 2 * r + 1), np.float32)
+    for a in turn:
+        round_[r + int(round(r * np.sin(a))), r + int(round(r * np.cos(a)))] += 1
+    much = cv2.filter2D(ink.astype(np.uint8), cv2.CV_8U, round_, borderType=cv2.BORDER_CONSTANT)
+    ys, xs = np.nonzero(ink & (much > 0) & (much <= 7))
     k = (xs > r) & (ys > r) & (xs < w - r - 1) & (ys < h - r - 1)
     xs, ys = xs[k], ys[k]
     ring = np.stack([ink[ys + int(round(r * np.sin(a))), xs + int(round(r * np.cos(a)))] for a in turn], 1)
@@ -235,25 +241,25 @@ def _bridged(ink, far=GAP):
     method). Closes the gaps of a sketched outline and makes no letter thicker"""
     h, w = ink.shape
     out = ink.astype(np.uint8)
-    for x, y, u, v in _tips(ink):
-        best = None
-        for a in np.deg2rad(np.arange(-50, 51, 10)):
-            du, dv = u * np.cos(a) - v * np.sin(a), u * np.sin(a) + v * np.cos(a)
-            left = False
-            for d in range(1, far + 1):
-                px, py = int(round(x + d * du)), int(round(y + d * dv))
-                if not (0 <= px < w and 0 <= py < h):
-                    break
-                if not ink[py, px]:
-                    left = True
-                elif left:
-                    if d > 2 and (best is None or d < best[0]):
-                        best = d, px, py
-                    break
-                elif d > 4:
-                    break
-        if best:
-            cv2.line(out, (x, y), best[1:], 1, 2)
+    tips = _tips(ink)
+    if not tips:
+        return out > 0
+    x, y, u, v = (np.array(q)[:, None] for q in zip(*tips))      # all ends and all eleven directions at once
+    a = np.deg2rad(np.arange(-50, 51, 10))[None]
+    du, dv = u * np.cos(a) - v * np.sin(a), u * np.sin(a) + v * np.cos(a)
+    goes, left = np.ones(du.shape, bool), np.zeros(du.shape, bool)
+    met = np.full(du.shape, 99)
+    for d in range(1, far + 1):
+        px, py = np.round(x + d * du).astype(int), np.round(y + d * dv).astype(int)
+        goes &= (px >= 0) & (px < w) & (py >= 0) & (py < h)
+        there = goes & ink[py.clip(0, h - 1), px.clip(0, w - 1)]
+        met[there & left & (d > 2)] = d
+        goes &= ~(there & (left | (d > 4)))
+        left |= goes & ~there
+    first = met.argmin(1)
+    for i in np.flatnonzero(met.min(1) < 99):
+        k, d = first[i], met[i, first[i]]
+        cv2.line(out, (int(x[i, 0]), int(y[i, 0])), (int(round(x[i, 0] + d * du[i, k])), int(round(y[i, 0] + d * dv[i, k]))), 1, 2)
     return out > 0
 
 
@@ -340,15 +346,27 @@ def _light(gray, words, panels, need, need_without, ways=WAYS):
     return out
 
 
+def silent(gray, m, x, y):
+    """Is there perhaps no character in it: a face, a frame, a hand? Only a doubt. Letters written by
+    hand look as strange as a face, so the reader has the last word (mt_bubbles.heard)"""
+    from . import texts
+    best, marks = texts.speaks(gray, np.asarray(m) > 0, int(x), int(y))
+    return not marks and best <= SILENT
+
+
 def find(rgb):
     from . import ours
     gray = ours._gray(rgb)
-    panels = [a[:4] for a in ours.Panels().find(rgb)]
-    words = letters(gray)
-    found = _light(gray, words, panels, WITH, WITHOUT)
     other = 255 - gray                              # the other way round: white letters in a black bubble
-    pale = [q for q in letters(other) if q["tidy"]]
-    found += [q for q in _light(other, pale, panels, DARK, 1e9, ((1, 0),)) if not any(_in(q[4], o[1], o[2], o[3]) > 0.5 or _in(o[4], q[1], q[2], q[3]) > 0.5 for o in found)]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as side:              # neither waits for the other
+        words, pale = side.submit(letters, gray), side.submit(letters, other)
+        panels = [a[:4] for a in ours.Panels().find(rgb)]
+        words, pale = words.result(), [q for q in pale.result() if q["tidy"]]
+        black = side.submit(lambda: _light(other, pale, panels, DARK, 1e9, ((1, 0),)))
+        found = _light(gray, words, panels, WITH, WITHOUT)
+        black = black.result()
+    found += [q for q in black if not any(_in(q[4], o[1], o[2], o[3]) > 0.5 or _in(o[4], q[1], q[2], q[3]) > 0.5 for o in found)]
     # a room round a bubble (the panel's rest) is none itself, unless it has a text of its own
     keep = []
     for q in sorted(found, key=lambda q: int(q[1].sum())):

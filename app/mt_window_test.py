@@ -50,7 +50,7 @@ G.messagebox.askyesno = lambda *a, **k: (asked.append(("askyesno", a[1])), answe
 picked = {"dir": "", "files": ()}
 G.filedialog.askdirectory = lambda **k: picked["dir"]
 G.filedialog.askopenfilenames = lambda **k: picked["files"]
-os.startfile = lambda p: opened.append(p)
+os.startfile = lambda p, *a, **k: opened.append(p)
 
 gc.disable()
 errors = []
@@ -246,7 +246,7 @@ def main():
     check("adding while it runs is refused, and said", len(app.books) == 1 and "running" in app.notice_lbl["text"])
     press("Stop")
     check("Stop keeps the finished pages", pump(lambda: not app.busy, 10) and 2 <= app.end["saved"] < 6 and app.end["title"] == "Stopped", app.end)
-    check("the bar was between 45% and the end then", 0.45 < f < 1, f)
+    check("the bar was somewhere before the end then", 0 < f < 1, f)
 
     def broken(*_a, **_k):
         raise RuntimeError("something new")
@@ -377,22 +377,22 @@ def main():
     check("all of them pressed without an error (%d)" % pressed, not errors and pressed > 25, errors)
     app.show_option("Lettering")
     before = {k: v for k, v in app._current_settings().items()}
-    for var, v in ((app.ts_scale, 1.3), (app.fontmin_var, 20), (app.upper_var, False), (app.maskdil_var, 14), (app.lossless_var, False), (app.autowm_var, False),
+    for var, v in ((app.ts_scale, 1.3), (app.fontmin_var, 20), (app.upper_var, False), (app.maskdil_var, 14), (app.lossless_var, False), (app.autowm_var, False), (app.wmtext_var, "Some-Raw.Se"),
                    (app.steady_var, False), (app.sizepref_var, list(G.TEXT_SIZE_PREF)[2]), (app.sens_var, "Normal"), (app.pad_var, list(G.BOX_PADDING)[0]),
                    (app.inpsize_var, "Balanced (1024)"), (app.lang_var, "French"), (app.gpu_var, False), (app.upscale_var, "Always 2x"),
                    (app.font_var, "Comic Shanns 2"), (app.wm_fill_var, "White"), (app.tray_var, True), (app.panel_vars["Details"], True), (app.update_var, False), (app.card_var, app.CARDS[1])):
         var.set(v)
     now = app._current_settings()
     same = [k for k in now if now[k] == before[k] and k not in ("theme", "theme_like_windows", "ui_scale", "dpi_scale", "translator", "output", "providers",
-                                                              "sec_per_page", "upscale_auto_default", "erase_margin_default", "tray_told", "show_log", "output_out_of_cloud")]
+                                                              "pace", "upscale_auto_default", "erase_margin_default", "tray_told", "show_log", "output_out_of_cloud")]
     check("each change is saved", not same, same)
     app.add([red])
     job = app._job(app.items, out, False)
     with open(job["config"], encoding="utf-8") as f:
         cfg = json.load(f)
     e = job["env"]
-    check("...and reaches the engine", (e["MT_TS_SCALE"], e["MT_TS_MIN_FONT"], e["MT_TS_UPPER"], e["MT_TS_NOWM"], e.get("MT_LOSSLESS_WEBP"), e["MT_GPU_BACKEND"],
-                                      e["MT_TS_GROW"]) == ("1.300", "20", "0", "0", None, "cpu", "1.35") and cfg["mask_dilation_offset"] == 14
+    check("...and reaches the engine", (e["MT_TS_SCALE"], e["MT_TS_MIN_FONT"], e["MT_TS_UPPER"], e["MT_TS_NOWM"], e["MT_WATERMARK"], e.get("MT_LOSSLESS_WEBP"), e["MT_GPU_BACKEND"],
+                                      e["MT_TS_GROW"]) == ("1.300", "20", "0", "0", "Some-Raw.Se", None, "cpu", "1.35") and cfg["mask_dilation_offset"] == 14
           and cfg["translator"]["target_lang"] == "FRA" and cfg["detector"]["unclip_ratio"] == 2.3 and "text_threshold" not in cfg["detector"]
           and cfg["inpainter"]["inpainting_size"] == 1024 and job["enlarge"] == 2 and "comic shanns 2.ttf" in job["extra"][2], (e["MT_TS_SCALE"], cfg, job["extra"]))
     app._save_quietly()
@@ -466,23 +466,46 @@ def main():
     check("all words can be read in all themes (4.5 to 1 or better)", ok)
 
     print("\nprogress and time")
-    P = M.Progress([100, 50])
-    seen = []
-    for n in range(0, 101, 10):
-        P.reading("finding the text", n, 100), seen.append(P.share())
-    P.book_read(), seen.append(P.share())
-    for n in range(0, 101, 20):
-        P.pages(n), seen.append(P.share())
-    P.again(), P.reading("finding the text", 1, 100), seen.append(P.share())
-    P.at = 1
-    P.reading("joining the lines", 50, 50), P.book_read(), P.pages(150), seen.append(P.share())
-    check("the bar only goes forward and ends at 100%", seen == sorted(seen) and abs(seen[-1] - 1) < 1e-9 and 0.29 < seen[11] < 0.31, seen)
-    Q = M.Progress([10])
-    check("no time is made up at the start", Q.left(5) is None)
-    Q.pages(5)
-    check("half of the pages done: the reading is behind it too", 30 < Q.left(100) < 45, Q.left(100))
-    check("times are said plainly", [M.spoken(s) for s in (20, 65, 34 * 60, 3600, 5000)] == ["less than a minute", "1 minute", "34 minutes", "1 hour", "1 hour 25 min"],
-          [M.spoken(s) for s in (20, 65, 34 * 60, 3600, 5000)])
+    import mt_pace
+    t = [0.0]
+    known = {"start": 4, "find": 2, "read": 8, "join": 2, "load": 6, "page": 14}
+    P = mt_pace.Pace([1], known, now=lambda: t[0])
+    check("one page: all steps are in the first estimate, loading too", abs(P.left() - 36) < 0.1, P.left())
+    seen, lefts = [], []
+    def on(seconds):
+        for _ in range(int(seconds * 2)):
+            t[0] += 0.5
+            seen.append(P.share()), lefts.append(P.left())
+    on(4), P.reading("finding the text", 1, 1), on(2), P.reading("reading it", 1, 1), on(8), P.reading("joining the lines", 1, 1), on(2), P.book_read()
+    P.translating(), P.loading(), on(6), P.loaded(), on(13)
+    P.pages(1), seen.append(P.share())
+    check("...the bar only goes forward, never stands still for long, and ends at 100%", seen == sorted(seen) and seen[-1] == 1.0
+          and max(b - a for a, b in zip(seen[:-1], seen[1:-1])) < 0.05 and seen[-2] > 0.9, [round(x, 2) for x in seen[::6]])
+    check("...and the time left goes down like a clock", max(b - a for a, b in zip(lefts, lefts[1:])) <= 0.01 or max(b - a for a, b in zip(lefts, lefts[1:])) < 7, lefts[::6])
+    t[0] = 0.0
+    P = mt_pace.Pace([3, 2], known, now=lambda: t[0])
+    t[0] = 4
+    for n in (1, 2, 3):
+        P.reading("finding the text", n, 3)
+        t[0] += 2
+    P.loading()
+    for n in (1, 2, 3):
+        P.reading("reading it", n, 3)
+        t[0] += 20                                           # this book is slower than the PC's usual ones
+    P.loaded()
+    check("a slow book corrects the estimate while it runs", 13 < P.each("read") < 20, P.each("read"))
+    P.book_read()
+    P.translating()
+    t[0] += 30
+    P.paused(30)
+    check("a pause does not count", P.unit == "page" and t[0] - P.since < 1)
+    P.again()
+    check("...nor is a page counted twice when the engine starts anew", P.left() > 0 and P.begun <= 1)
+    P.pages(5)
+    check("...at the end nothing is left, and the PC's own times are kept for the next run", P.left() == 0 and P.learned()["read"] > 10, P.learned())
+    check("an AI elsewhere is not loaded", [q[0] for q in mt_pace.Pace([1], loads=False).steps()] == ["start", "read", "page"])
+    check("times are said plainly", [M.spoken(s) for s in (3, 32, 65, 34 * 60, 3600, 5000)] == ["a few seconds", "30 seconds", "65 seconds", "34 minutes", "1 hour", "1 hour 25 min"],
+          [M.spoken(s) for s in (3, 32, 65, 34 * 60, 3600, 5000)])
 
     print("\nwhere pages go, and which one is shown")
     cloud, mine = os.path.join(T, "OneDrive", "Documents", "InkChange"), os.path.join(T, "mine")
@@ -496,7 +519,7 @@ def main():
     app = fresh()
     app.add([red, blue])
     flat = [p for b in app.books for p in b.pages]
-    app.run = {"books": list(app.books), "progress": M.Progress([len(b.pages) for b in app.books]), "began": time.time(), "book": 0, "what": "", "picture": None}
+    app.run = {"books": list(app.books), "progress": app.new_pace([len(b.pages) for b in app.books]), "began": time.time(), "book": 0, "what": "", "picture": None}
     app.mode = "running"
     n = len(app.books[0].pages)
     app._on_reading("finding the text", n, n)

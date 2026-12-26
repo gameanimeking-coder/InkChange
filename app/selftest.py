@@ -608,10 +608,10 @@ def test_engine():
     r = subprocess.run([sys.executable, "-X", "utf8", "-c",
         "import sys; sys.modules['torch'] = None\n"
         "import mt_typeset, mt_bubbles, mt_baberu, mt_vulkan, mt_colours, mt_context\n"
-        "from mtengine import detect, read, merge, panels, mask, inpaint, translate, run, ours\n"
+        "from mtengine import finder, texts, eye, read, merge, panels, mask, inpaint, translate, run, ours\n"
         "import cv2, shapely, pyclipper, pydensecrf.densecrf, fugashi, requests\n"
         "import os; from mtengine.paths import model\n"
-        "need = [detect.model_path(), inpaint.model_path(),"
+        "need = [model('judge', n) for n in finder.FILES] + [inpaint.model_path(),"
         " os.path.join(mt_baberu.MODEL_DIR, 'vision_fp16.onnx')]\n"
         "print('MISSING ' + str([p for p in need if not os.path.isfile(p)]))\n"
         "print('LOADED ' + str('manga_translator' in sys.modules))"],
@@ -819,9 +819,14 @@ def test_windows():
         hole[y:y + h, x:x + w] = 255
     ai = Grey()
     said = []
+    ai.fill(page, hole, 1024, log=said.append)       # our own eraser goes first, and says so in words the timer knows
+    chk("our own eraser says that it erases", said and said[0].startswith("Inpainting by our own lines"), str(said))
+    ai.seen.clear()
+    os.environ["MT_OWN_ERASER"] = "0"                # from here on the painter by itself
+    said = []
     out = ai.fill(page, hole, 1024, log=said.append)
     mark = re.search(r'\("([^"]+)", "inpaint"\)', gui_source())
-    chk("the app's timer knows the painter by what it says", mark and said and mark[1] in said[0], said)
+    chk("the app's timer knows the painter by what it says", mark and said and mark[1] in said[0], str(said))
     chk("only the holes are painted, all of them", (out[hole > 0] == 127).all() and (out[hole == 0] == 200).all()
         and max(max(s) for s in ai.seen) <= 1024, ai.seen)
     hole[100:1500, 100:1100] = 255
@@ -829,6 +834,7 @@ def test_windows():
     ai = Grey()
     ai.fill(page[:900, :800], hole[:900, :800], 1024)
     chk("a page that fits is done in one go", ai.seen == [(904, 800)], ai.seen)
+    os.environ.pop("MT_OWN_ERASER", None)
 
 
 def test_faults():
@@ -1061,6 +1067,57 @@ def test_exchange():
     chk("...the panel round it is none", all(b[1].sum() < .3 * 1600 * 1130 for b in _one["bubbles"]))
     chk("...letters like boxes outside a bubble are none either", not _rooms.find(_page("gap"))["bubbles"],
         [b[4] for b in _rooms.find(_page("gap"))["bubbles"]])
+    # our own text finder (texts.py). The eyes are played: they see writing wherever a sign of ours was written
+    from mtengine import texts as _texts, eye as _eye
+    def _written(turn=0, extra=None, light=False):
+        im, see = np.full((800, 600), 255, np.uint8), np.full((800, 600), -2.0, np.float32)
+        for i in range(7):
+            for x in (250, 300):
+                y = 200 + 40 * i
+                _cv.rectangle(im, (x, y), (x + 28, y + 28), 0, 3)
+                _cv.line(im, (x, y + 14), (x + 28, y + 14), 0, 3)
+        see[190:490, 240:340] = 4
+        if extra == "face":                          # a drawing right beside, that the eyes do not take for writing
+            _cv.circle(im, (365, 300), 22, 0, 4)
+            see[270:330, 341:390] = 0.2
+        if extra == "frame":                         # the left column hangs on the line of a frame
+            _cv.line(im, (248, 60), (248, 760), 0, 5)
+        if extra == "dots":                          # "..." behind it, which the eyes see less
+            for k in range(3):
+                _cv.circle(im, (264, 500 + 16 * k), 4, 0, -1)
+            see[490:540, 240:290] = 0.6
+        if turn:
+            m = _cv.getRotationMatrix2D((300, 340), turn, 1)
+            im, see = _cv.warpAffine(im, m, (600, 800), borderValue=255), _cv.warpAffine(see, m, (600, 800), borderValue=-2)
+        im = 255 - im if light else im
+        return _texts.find(np.repeat(im[..., None], 3, 2), dict(bubbles=[]), drawn=im, sees=see)
+    _two = [q for q in _written()["lines"] if not q.aid]
+    chk("our text finder: two columns are two lines", len(_two) == 2 and all(q.upright and q.box[3] - q.box[1] > 250 for q in _two), [q.box for q in _two])
+    chk("...white ones on black as well", len([q for q in _written(light=True)["lines"] if not q.aid]) == 2)
+    _got = _written(extra="face")
+    chk("...a face beside them is not marked for the eraser", _got["mask"][200:480, 250:330].any()
+        and not any(q.box[2] > 345 and q["seen"] >= _eye.NOTHING for q in _got["lines"]), [(q.box, q["seen"]) for q in _got["lines"]])
+    _got = [q for q in _written(extra="frame")["lines"] if not q.aid and q.box[3] - q.box[1] > 250 and q.box[2] - q.box[0] < 45]
+    chk("...a column that hangs on a frame's line is found whole", len(_got) == 2, [q.box for q in _got])
+    _got = [q for q in _written(extra="dots")["lines"] if not q.aid]
+    chk("...dots at its end belong to it", len(_got) == 2 and max(q.box[3] for q in _got) > 530, [q.box for q in _got])
+    _bent = [q for q in _written(turn=15)["lines"] if not q.aid]
+    chk("...writing that climbs gets its own corners", len(_bent) == 2 and all(q.get("corners") for q in _bent), [(q.box, q.get("corners")) for q in _bent])
+    # our own eraser (fill.py): shading is worked out, a line under the letters is left to the painter
+    from mtengine import fill as _fill
+    _im = np.repeat(np.tile(np.linspace(120, 220, 300), (200, 1)).astype(np.uint8)[..., None], 3, 2)
+    _hole = np.zeros((200, 300), bool)
+    _hole[60:110, 40:80] = _hole[60:110, 200:240] = True
+    _was = _im.copy()
+    _cv.line(_im, (200, 20), (245, 180), (0, 0, 0), 3)
+    _in = _im.copy()
+    _in[_hole] = 0
+    _out, _left = _fill.fill(_in, _hole)
+    chk("our own eraser: shading is filled as it was", np.abs(_out[60:110, 40:80].astype(int) - _was[60:110, 40:80]).max() <= 4, str(np.abs(_out[60:110, 40:80].astype(int) - _was[60:110, 40:80]).max()))
+    chk("...a line behind the letters is left to the painter", _left[60:110, 200:240].all() and not _left[60:110, 40:80].any())
+    import mt_moans as _mo
+    chk("sounds by the dictionary stay as drawn, words do not", all(_mo.is_drawn(t) for t in ("ぱちっ", "ごしごし．．．", "すー"))
+        and not any(_mo.is_drawn(t) for t in ("だめ", "もう", "どうしたの", "誰", "ちょっと")))
     from mtengine import ours as _ours
     _keep, _ours.Panels = _ours.Panels, type("Two", (), {"find": lambda self, im, *a, **k: [(60, 60, 1010, 430), (60, 500, 1010, 1040)]})
     try:
@@ -1090,6 +1147,26 @@ def test_exchange():
     chk("two pieces covering each other over one text are no halves, two with a text each are",
         len(_mb._halves(_two, [(619, 48, 899, 452)])) == 1
         and _mb._halves(_dia, [(747, 98, 797, 282), (791, 98, 825, 183)]) == _dia)
+    from mtengine import written as _wr; import types as _ty
+    _was = os.environ.get("MT_WATERMARK")
+    try:
+        os.environ["MT_WATERMARK"] = "RawLazy.Com; \u6d77\u8cca\u30b9\u30ad\u30e3\u30f3 ; Abc"
+        chk("the user's own watermark: the same characters in the same order, wide letters, blanks and one misread letter too",
+            [_wr.hit(t) for t in ("RawLazy.Com", "\uff32\uff41\uff57\uff2c\uff41\uff5a\uff59\uff0e\uff23\uff4f\uff4d", "RAWLAZY. C0M", "RawLazv.Com", "\u6d77\u8cca\u30b9\u30ad\u30e3\u30f3", "abc")] == [True] * 6)
+        chk("...and nothing else: other order, a sentence with some of it, a short one inside a word",
+            not any(_wr.hit(t) for t in ("Com.LazyRaw", "How lazy you are!", "\u6d77\u8cca\u738b\u306b\u306a\u308b", "abcde", "", "...")), [_wr.hit(t) for t in ("Com.LazyRaw", "How lazy you are!")])
+        _u = lambda t, *m: _ty.SimpleNamespace(text=t, members=list(m), pts=np.array([[0, 0], [9, 0], [9, 9], [0, 9]]))
+        _a, _b = _u("RawLazy.Com"), _u("\u3044\u3044")
+        _rd = _ty.SimpleNamespace(read=lambda im, ls: [_ty.SimpleNamespace(text=ls[0].text, members=[ls[0]], pts=ls[0].pts)])
+        _pg = _ty.SimpleNamespace(written=[])
+        chk("...read together with other marks: its line goes, the other stays",
+            [q.text for q in _wr.take_out(None, [_u("RawLazy.Com\u3044\u3044", _a, _b), _u("\u3084\u3042")], _pg, _rd)] == ["\u3044\u3044", "\u3084\u3042"] and len(_pg.written) == 1)
+        _r = [_ty.SimpleNamespace(text="\u884c\u304f\u305erawlazy.com"), _ty.SimpleNamespace(text="RawLazy.Com")]
+        chk("...what was joined already is cut out of the text", [q.text for q in _wr.clean(_r)] == ["\u884c\u304f\u305e"])
+        os.environ["MT_WATERMARK"] = ""
+        chk("...and without one nothing is touched", not _wr.hit("RawLazy.Com") and _wr.clean(_r) is _r)
+    finally:
+        os.environ.pop("MT_WATERMARK", None) if _was is None else os.environ.__setitem__("MT_WATERMARK", _was)
     chk("two versions offered: the first counts, real brackets stay",
         [exchange._one_version(*q) for q in (("ごしごし．．．", "Rubbing... (or grinding...)"), ("やめません．．．？", "Not stopping...? / Won't stop...?"),
                                              ("民家（小）", "House (small)"), ("半分", "1 / 2"), ("はい", "Yes, now or never."))]

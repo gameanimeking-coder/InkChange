@@ -531,6 +531,7 @@ class Engine:
         self.pages_read = 0          # rounds.py: steps of the reading done
         self.keep: set[str] = set()  # models a round needs for its next page too
         self.reset = _GpuReset
+        self.next_picture: Callable[[], Any] | None = None      # rounds.py: the page after this one
         self.in_background: Callable[[Callable[[], None]], None] | None = None
 
         # How much of the PC may be used (see app/mt_perf.py)
@@ -575,9 +576,9 @@ class Engine:
     @cached_property
     def detector(self) -> Any:
         self._announce_models()
-        from .detect import Detector
+        from .finder import Finder
 
-        return Detector()
+        return Finder(self.log.info)
 
     @cached_property
     def reader(self) -> Any:
@@ -647,7 +648,9 @@ class Engine:
         import gc
 
         for name in models:
-            self.__dict__.pop(name, None)
+            gone = self.__dict__.pop(name, None)
+            if hasattr(gone, "close"):               # our finder has a program of its own running
+                gone.close()
         gc.collect()
 
     def close(self) -> None:
@@ -959,11 +962,34 @@ class Engine:
 
     # -- the steps of a page (rounds.py goes through the book with each) --
 
+    def _ahead(self) -> None:
+        """The built-in translator is loaded while the first page is still being read: 5 to 7 seconds
+        less to wait. Only with room for it beside what reads (it takes 5.7 GB, reading 2)."""
+        if not self.builtin or self.__dict__.get("_went_ahead"):
+            return
+        self._went_ahead = True
+        import mt_hardware
+
+        try:
+            card = mt_hardware.gpu()
+            if not card or card["free_mb"] is None or card["free_mb"] < 10000:
+                return
+            start = self.translator._model.start_ahead
+        except Exception:                            # its turn comes, and then it is said what is wrong
+            return
+        threading.Thread(target=start, daemon=True).start()
+
     def find_text(self, rgb: Any, page: Any) -> None:
         """Step 1: where text stands."""
         from . import bubbletext, ours
 
-        ours.meet(rgb)
+        self._ahead()
+
+        ahead = getattr(self.__dict__.get("detector"), "prepared", None)
+        if ahead is None or ahead(rgb) is None:      # else it was met when it was worked out ahead (finder.py)
+            ours.meet(rgb)
+        if hasattr(self.detector, "next"):
+            self.detector.next, self.next_picture = self.next_picture, None
         with self._stage("detection", "Running text detection"):
             cfg = self.config["detector"]
             lines, page.raw_mask = self.detector.detect(
@@ -979,6 +1005,10 @@ class Engine:
                 lines or [], getattr(self.detector, "loose_lines", None) or [])
             page.added = [i for i, line in enumerate(page.lines) if id(line) in added]
             page.faint = getattr(self.detector, "faint_lines", None)      # before it is let go
+            page.over = list(getattr(self.detector, "over", None) or ())
+            if hasattr(self.detector, "over"):       # our finder has looked for the bubbles already: not again when it is read
+                import mt_bubbles
+                page.bubbles = mt_bubbles.detect(rgb)
         self._let_go("detector")
         page.step = "found"
 
@@ -988,22 +1018,27 @@ class Engine:
 
         from . import bubbletext, sounds, tails
 
+        mt_bubbles.recall(rgb, page.bubbles)
         if page.lines or bubbletext.whole_bubbles():
             with self._stage("ocr", "Running ocr"):
                 units = self.reader.read(rgb, page.lines) or []
-                from . import stamps
-                page.prints = stamps.prints(units)       # what the next step would drop
+                from . import stamps, written
+                units = written.take_out(rgb, units, page, self.reader, self.log.info)     # before anything is joined
+                page.prints = stamps.prints(units) + list(page.written)       # what the next step would drop
                 page.units = bubbletext.complete(
                     rgb, units, {id(page.lines[i]) for i in page.added}, page.raw_mask, self.reader,
                     self.log.info, whole=page.whole, drawn=page.drawn,
                     names=getattr(self.__dict__.get("translator"), "__dict__", {}).get("_mt_names", ()),
-                    aside=page.sounds) or []
+                    aside=page.sounds, over=getattr(page, "over", ())) or []
                 if page.faint and page.units:
                     sounds.find(rgb, page.faint, page.units, self.reader, page.drawn,
                                 self.log.info)
                 if os.environ.get("MT_CLOSER", "1") != "0":
                     tails.closer(rgb, page.units, self.reader, self.log.info)
-                page.bubbles = mt_bubbles.detect(rgb)
+                page.units = written.take_out(rgb, page.units, page, None, self.log.info)
+                page.bubbles = mt_bubbles.heard(mt_bubbles.detect(rgb), [tuple(int(v) for v in u.xyxy) for u in page.units]
+                                                + [tuple(int(v) for v in line.xyxy) for line in page.lines])
+                mt_bubbles.recall(rgb, page.bubbles)
         page.lines, page.added, page.faint = [], [], None
         page.step = "read"
 
@@ -1012,7 +1047,7 @@ class Engine:
         import mt_bubbles
         import mt_colours
 
-        from . import bubbletext, ruby, tails
+        from . import bubbletext, ruby, tails, written
 
         page.regions = []
         if page.units:
@@ -1025,16 +1060,17 @@ class Engine:
                 # after merging: a longer box would be merged with its neighbour
                 found = mt_bubbles.detect(rgb)
                 regions = bubbletext.without_logos(rgb, regions, found, self.log.info)
+                for r in regions:                    # the eraser is careful there (mask.py)
+                    r._mt_person = bubbletext.behind(tuple(int(v) for v in r.xyxy), getattr(page, "over", ()), "person")
                 tails.arrows(rgb.shape, regions, raw_mask, self.log.info)
-                regions = tails.second_look(rgb, regions, found, self.reader, lambda: self.detector,
-                                            raw_mask, self.log.info)
+                regions = tails.second_look(rgb, regions, found, self.reader, self.log.info)
                 self._let_go("detector")
                 tails.unsure(rgb, regions, self.reader, self.log.info, memory)
                 tails.complete(rgb, regions, found, self.reader, raw_mask, self.log.info)
                 tails.stutter(rgb, regions, raw_mask, found, self.reader, self.log.info)
                 tails.dashes(rgb, regions, raw_mask, self.log.info, found, self.reader)
                 mt_colours.recolour(regions, units)
-                page.regions = regions
+                page.regions = written.clean(regions, self.log.info)
         self._let_go("reader", "panel_finder")
         page.step = "joined"
 
@@ -1135,10 +1171,11 @@ class Engine:
 
                 mt_bubbles.recall(image, page.bubbles)
             regions, whole, drawn, raw_mask = page.regions, page.whole, page.drawn, page.raw_mask
-            from . import stamps
+            from . import stamps, written
 
-            # the names of web sites printed on the page (stamps.py)
-            stamp = (stamps.mask(rgb, getattr(page, "marks", ())) if os.environ.get("MT_TS_NOWM") == "1" else None)
+            # the names of web sites printed on the page (stamps.py), and what the user wrote down (written.py)
+            stamp = stamps.mask(rgb, [m for m in getattr(page, "marks", ()) if os.environ.get("MT_TS_NOWM") == "1" or written.hit(m.text)])
+            stamp = written.mask(rgb, page, stamp)
 
             if not regions:
                 return self._only_stamps(rgb, stamp)
@@ -1205,14 +1242,19 @@ class Engine:
                 self._save_debug_image(kept, stem)
 
             with self._stage("rendering", "Running rendering"):
+                import mt_bubbles
                 import mt_typeset
 
                 mt_typeset.PAGE_NAME = self.page_stem
+                page_as_was = self._unstamped(rgb, inpainted, stamp)
+                # without its stamp it is another picture: the bubbles were looked for again, and found
+                # differently (English beside its balloon, 2026-12-26). They are still the same ones
+                mt_bubbles.recall(page_as_was, page.bubbles)
                 rendered = mt_typeset.render_from_engine(
                     inpainted,
                     regions,
                     self.font_path,
-                    original_img=self._unstamped(rgb, inpainted, stamp),
+                    original_img=page_as_was,
                     sounds=drawn,
                 )
                 if rendered is None:

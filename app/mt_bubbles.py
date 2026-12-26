@@ -321,7 +321,8 @@ def detect(rgb):
             parts = [q for q in (_clip(bub[0], bub[1], bub[2], b) for b in ls) if q is not None] if len(ls) > 1 else []
             # last: is this the whole bubble, its outline traced on the drawn line?
             units += [q + (i, False) for q in parts] if len(parts) > 1 else [bub + (i, exact[i])]
-        res = {"bubbles": bubbles, "units": units, "free": free, "exact": exact}
+        res = {"bubbles": bubbles, "units": units, "free": free, "exact": exact,
+               "silent": [rooms.silent(gray, q[0], q[1], q[2]) for q in bubbles]}
         if len(_CACHE) > 4:
             _CACHE.clear()
         _CACHE[key] = res
@@ -330,6 +331,24 @@ def detect(rgb):
         if os.environ.get("MT_BUBBLE_DEBUG"):              # else fail soft on bad input
             raise
         return None
+
+
+def heard(det, boxes):
+    """The same without the bubbles that are none: doubtful ones ("silent") in which the reader found no
+    character either. boxes: of everything that was read. A bubble with any text stays."""
+    if not det or not any(det.get("silent") or ()):
+        return det
+    out = []
+    for i, q in enumerate(det["bubbles"]):
+        if det["silent"][i] and not any(_cover(b, (q[0], q[1], q[2])) > 0.3 for b in boxes):
+            out.append(i)
+    if not out:
+        return det
+    keep = [i for i in range(len(det["bubbles"])) if i not in out]
+    new = {n: i for i, n in enumerate(keep)}
+    res = dict(det, bubbles=[det["bubbles"][i] for i in keep], exact=[det["exact"][i] for i in keep], silent=[det["silent"][i] for i in keep],
+               units=[tuple(u[:4]) + (new[u[4]],) + tuple(u[5:]) for u in det["units"] if u[4] in new])
+    return res
 
 
 def grown(det, n):

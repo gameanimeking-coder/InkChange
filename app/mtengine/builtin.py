@@ -25,6 +25,7 @@ import re
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from ctypes import wintypes
 
@@ -170,8 +171,13 @@ class Server:
     def __init__(self):
         self.process = self._job = self._log = None
         self.url = ""
+        self._one = threading.RLock()                # it may be started ahead, while the page is still being read
 
     def start(self):
+        with self._one:
+            self._start()
+
+    def _start(self):
         if self.process is not None and self.process.poll() is None:
             return
         self.stop()
@@ -187,6 +193,7 @@ class Server:
         cpu = os.environ.get("MT_GPU_BACKEND", "").lower() == "cpu"
         self._log = tempfile.TemporaryFile()
         began = time.time()
+        logger.info("Built-in translator is loading")
         self.process = subprocess.Popen(
             [server_path(), "-m", find_model(), "-ngl", "0" if cpu else "99", "-c", "6144",
              "-np", "1", "--host", "127.0.0.1", "--port", str(port), "--jinja", "--reasoning-budget", "0", "--no-webui"],
@@ -276,6 +283,13 @@ class BuiltinModel(Exchange):
 
     def close(self):
         self.server.stop()
+
+    def start_ahead(self):
+        """In a thread, while a page is read. What goes wrong here is said when its turn comes."""
+        try:
+            self.server.start()
+        except Exception:                                    # noqa: BLE001
+            pass
 
     @staticmethod
     def prompt(language, adult=True):

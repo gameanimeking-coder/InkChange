@@ -27,18 +27,17 @@ try:
 except ImportError:
     Image = None
 
-READING = 0.45          # share of a run that goes into reading the book (42 to 49% on three books)
-# how a book's reading divides up, measured with the real engine (2026-12-26)
-STEPS = {"finding the text": (0.0, 0.10), "reading it": (0.10, 0.45), "unclear texts": (0.55, 0.05), "joining the lines": (0.60, 0.40)}
 SAID = re.compile(r"\[local\] (.+?) => (.+?)\s*$")            # what the engine says of each text
 BESIDE = "Side by Side"
 VIEWS = (BESIDE, "Only the Translation", "Only the Original")
 
 
 def spoken(seconds):
-    """A time as one says it: nobody needs the seconds of half an hour."""
-    if seconds < 50:
-        return "less than a minute"
+    """A time as one says it: nobody needs the seconds of half an hour, but everybody those of a minute."""
+    if seconds < 8:
+        return "a few seconds"
+    if seconds < 90:
+        return "%d seconds" % (5 * int(round(seconds / 5.0)))
     m = max(1, int(round(seconds / 60.0)))
     if m < 60:
         return "%d minute%s" % (m, "" if m == 1 else "s")
@@ -48,7 +47,7 @@ def spoken(seconds):
 
 def about(seconds):
     said = spoken(seconds)
-    return said if said.startswith("less") else "about " + said
+    return said if said.startswith("a few") else "about " + said
 
 
 def clock(seconds):
@@ -70,56 +69,6 @@ def clean_of_names(line):
     line = re.sub(r"(?i)[^\"':\]>]*\.(?:png|jpe?g|webp|bmp|tiff?|zip|cbz)\b", " <page>", line)     # a name may have blanks in it
     line = re.sub(r"[A-Za-z0-9_\-]{24,}", "<key?>", line)
     return re.sub(r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]+", "<text>", line)
-
-
-class Progress:
-    """How far a run is, from 0 to 1. A book is read before its first page is translated, so
-    counting finished pages alone stood at 0% for almost half the time. Never goes back."""
-
-    def __init__(self, sizes):
-        self.sizes, self.total = list(sizes) or [1], max(1, sum(sizes))
-        self.read, self.at, self.done, self.best = [0.0] * len(self.sizes), 0, 0, 0.0
-
-    def reading(self, step, n, of):
-        a, share = STEPS.get(step, (0.0, 0.0))
-        self._to(a + share * n / max(1, of))
-
-    def _to(self, f):
-        k = min(self.at, len(self.read) - 1)
-        self.read[k] = max(self.read[k], min(1.0, f))
-
-    def book_read(self):
-        self._to(1.0)
-        self.at += 1
-
-    def again(self):
-        """The engine was started anew and goes through the books from the first."""
-        self.at = 0
-
-    def pages(self, done):
-        self.done = max(self.done, min(done, self.total))
-        left = self.done
-        for k, size in enumerate(self.sizes):               # what is translated has been read
-            if left > 0:
-                self.read[k] = 1.0
-            left -= size
-
-    def share(self):
-        read = sum(s * r for s, r in zip(self.sizes, self.read))
-        self.best = max(self.best, (READING * read + (1 - READING) * self.done) / self.total)
-        return min(1.0, self.best)
-
-    def left(self, elapsed, per_page=None):
-        """Seconds still to go, or None as long as nobody can know."""
-        f = self.share()
-        guess = per_page * self.total * (1 - f) if per_page else None
-        if f < 0.03 or elapsed < 20:
-            return guess
-        seen = elapsed * (1 - f) / f
-        if guess is None or f > 0.25:
-            return seen
-        k = f / 0.25                                        # the start says little: slowly trust it more
-        return k * seen + (1 - k) * guess
 
 
 class Tab(tk.Frame):
@@ -483,8 +432,8 @@ class Screens:
         head = tk.Frame(room, bg=p["bg"])
         head.pack(fill="x", padx=px(30), pady=(px(22), px(4)))
         self.words(head, "Ready to Translate", look.head).pack(side="left")
-        each = self.settings.get("sec_per_page")
-        self.words(head, "%s, %s%s" % (count(len(self.books), "book"), count(n, "page"), ", " + about(n * each) if each else ""), colour="muted").pack(side="left", padx=px(16), pady=(px(10), 0))
+        whole = self.new_pace([len(b.pages) for b in self.books]).left() if n else 0
+        self.words(head, "%s, %s%s" % (count(len(self.books), "book"), count(n, "page"), ", " + about(whole) if n else ""), colour="muted").pack(side="left", padx=px(16), pady=(px(10), 0))
         Button(head, look, "Remove All", self.clear_items, kind="quiet").pack(side="right")
         add = Button(head, look, "+ Add More", kind="plain")
         add.configure(command=lambda: self._add_menu(add))
@@ -572,8 +521,20 @@ class Screens:
             self.words(f, name, look.small, "muted").pack(anchor="w")
             L[key] = self.words(f, "", look.lead)
             L[key].pack(anchor="w")
+        steps = tk.Frame(inner, bg=p["bg"])
+        steps.pack(fill="x", pady=(px(22), 0))
+        steps.columnconfigure(1, weight=1)
+        L["steps"] = {}
+        for i, (key, name) in enumerate(self._step_names()):
+            row = [self.words(steps, "", look.body), self.words(steps, name, look.body), self.words(steps, "", look.small, "muted", anchor="e")]
+            row[0].grid(row=i, column=0, sticky="w", padx=(0, px(10)), pady=px(2))
+            row[1].grid(row=i, column=1, sticky="w")
+            row[2].grid(row=i, column=2, sticky="e")
+            L["steps"][key] = row
+        L["mode"] = self.flowing(inner, "", look.small, "muted")
+        L["mode"].pack(fill="x", pady=(px(10), 0))
         row = tk.Frame(inner, bg=p["bg"])
-        row.pack(fill="x", pady=(px(30), px(8)))
+        row.pack(fill="x", pady=(px(22), px(8)))
         self.pause_btn = Button(row, look, "Continue" if self.paused else "Pause", self.pause, kind="main" if self.paused else "plain", pad=(26, 9))
         self.pause_btn.pack(side="left")
         self.stop_btn = Button(row, look, "Stop", self.stop)
@@ -620,10 +581,9 @@ class Screens:
                             else "You can leave it alone now. If you stop, the finished pages are kept.")
         self.pause_btn.config(text="Continue" if self.paused else "Pausing\u2026" if self._pausing else "Pause",
                               state="disabled" if self._stopping or self._pausing and not self.paused else "normal")
-        left = r["progress"].left(gone, self.settings.get("sec_per_page"))
-        if left is not None:                                 # no jumping about: a tenth of the way each second
-            was = r.get("left")
-            left = r["left"] = left if was is None or abs(left - was) > 0.5 * max(was, 60) else was + 0.1 * (left - was)
+        left = r["progress"].left() if not self.paused else r.get("left")
+        r["left"] = left
+        self._tick_steps(L, r)
         L["percent"].configure(text="%d%%" % int(100 * f))
         if self.tray is not None:
             self.tray.says("InkChange: %d%%%s" % (int(100 * f), "" if left is None else ", %s left" % about(left)))
@@ -634,6 +594,54 @@ class Screens:
         many = len(r["books"]) > 1
         L["book"].configure(text=short(("Book %d of %d:  " % (r["book"] + 1, len(r["books"])) if many else "") + r["books"][r["book"]].title,
                                        self.look.body, max(200, L["book"].winfo_width())))
+
+    # ---- the steps of a run, one under the other ----
+    def new_pace(self, sizes):
+        import mt_pace
+        who = self.translator_var.get()
+        known = (self.settings.get("pace") or {}).get(who)
+        return mt_pace.Pace(sizes, known if isinstance(known, dict) else None, loads=who.startswith("Built-in"))
+
+    def _step_names(self):
+        many = self.run["progress"].total > 1 if "progress" in self.run else True
+        names = {"start": "Start, and Load the AI That Reads", "read": "Read the Pages" if many else "Read the Page",
+                 "load": "Load the AI That Translates", "page": "Translate and Letter"}
+        return [(s[0], names[s[0]]) for s in self.run["progress"].steps()] if "progress" in self.run else []
+
+    def _tick_steps(self, L, r):
+        p = self.look.p
+        now = None
+        for key, state, took, n, of in r["progress"].steps():
+            row = L.get("steps", {}).get(key)
+            if row is None:
+                continue
+            row[0].configure(text={"done": "\u2713", "now": "\u25cf", "todo": "\u25cb"}[state], fg=p["accent"] if state != "todo" else p["muted"])
+            row[1].configure(fg=p["muted"] if state == "todo" else p["fg"], font=self.look.strong if state == "now" else self.look.body)
+            says = ""
+            if took is not None and state == "done":
+                says = "%d s" % max(1, round(took)) if took < 90 else clock(took)
+            elif state == "now":
+                doing = self.STAGES.get(r.get("stage"), "") if key == "page" else ""
+                says = ", ".join(x for x in (("%d of %d" % (max(1, n), of) if of > 1 else ""), doing.lower()) if x) or "now"
+                now = now if now and key == "load" else key       # beside the reading it only loads ahead
+            row[2].configure(text=says)
+        L["mode"].configure(text=r.get("mode", ""))
+        total = r["progress"].total
+        r["what"] = {"start": "Loading the AI\u2026", "read": "Reading the Book" if total > 1 else "Reading the Page", "load": "Loading the Translator\u2026",
+                     "page": "Translating Page %d of %d" % (min(max(1, r["progress"].begun), total), total) if total > 1 else "Translating the Page"}.get(now, r["what"])
+
+    def _on_power(self, full, card=""):
+        """Which settings the engine runs with, and on what."""
+        self.run["mode"] = ("Runs with full power" if full else "Runs in low-memory mode") + (" on the %s." % card if card else ".") + (
+            "" if full else " Whole books are faster with full power: Options, Speed.")
+
+    def _on_ai_loads(self):
+        if "progress" in self.run:
+            self.run["progress"].loading()
+
+    def _on_ai_ready(self):
+        if "progress" in self.run:
+            self.run["progress"].loaded()
 
     def _scene_finished(self, room):
         px, p, look, end = self.px, self.look.p, self.look, self.end
@@ -1088,6 +1096,7 @@ class Screens:
             b.pack(fill="x", padx=px(10), pady=px(1))
             b.paint = lambda b=b: self._paint_nav(b)
             self._nav_btns[s] = b
+        tk.Label(nav, text="Version %s" % mt_update.here()["version"], bg=p["card"], fg=p["muted"], font=look.small).pack(side="bottom", anchor="w", padx=px(26), pady=(0, px(16)))
         self.option_room = tk.Frame(room, bg=p["bg"])
         self.option_room.pack(side="left", fill="both", expand=True)
         self._fill_option()
@@ -1161,6 +1170,10 @@ class Screens:
 
     def _option_watermark(self, b):
         self._switch(b, "Leave Out the Names of Websites", self.autowm_var, "The address a website prints on every page is found from the whole book and painted over. The drawing behind it stays.")
+        f = self._row_of(b, "Write the Watermark", "Type exactly what you see in it. Wherever the same characters are read, they are taken out before anything is "
+                         "translated, and painted over. More than one: put a ; between them.")
+        ttk.Entry(f, textvariable=self.wmtext_var, width=44, font=self.look.body).pack(side="left")
+        Button(f, self.look, "Clear", lambda: self.wmtext_var.set(""), kind="quiet").pack(side="left", padx=self.px(6))
         f = self._row_of(b, "Cover a Spot on Every Page", "For a logo that is always in the same place. Only for the manga that is open now.")
         Button(f, self.look, "Mark the Spot\u2026", self.mark_watermark).pack(side="left")
         Button(f, self.look, "Remove the Mark", self.clear_box, kind="quiet").pack(side="left", padx=self.px(6))
@@ -1250,11 +1263,35 @@ class Screens:
         self.copied_lbl.pack(side="left")
         self._log_view(b, 10).pack(fill="both", expand=True)
 
+    # what is in it: (name, what it does, whose, licence). THIRD-PARTY.md has the whole list with the links
+    OURS = (("InkChange Engine", "Reads the whole book first, remembers its names, then translates page by page", "AGPL 3.0"),
+            ("InkChange Lines", "Finds panels, speech bubbles and text with straight lines", "AGPL 3.0"),
+            ("QIC", "\"Qwen Ink Change\": sees what is writing and what is drawing. Our own judges and word list, built on Qwen3.5-0.8B", "AGPL 3.0, with Qwen under Apache 2.0"),
+            ("InkChange Eraser", "Fills paper and soft shading where the Japanese was", "AGPL 3.0"),
+            ("InkChange Lettering", "Fits the new words into the bubbles", "AGPL 3.0"),
+            ("InkChange Font", "Narrow, Regular, Slim and Tall", "SIL OFL 1.1"))
+    OTHERS = (("Qwen3.5-0.8B", "The model QIC is built on. By the Qwen team, Alibaba; its weights are unchanged", "Apache 2.0"),
+              ("Gemma 4 E4B", "The built-in translator. By Google, changed by HauhauCS", "Listed as Gemma; Google's original Apache 2.0"),
+              ("Baberu OCR", "Reads the Japanese. By genshiai-daichi", "Apache 2.0"),
+              ("Manga LaMa", "Redraws artwork behind the text. By dreMaz, exported by ogkalu", "MIT, Apache 2.0"),
+              ("Noto Sans Mono CJK", "The font for Japanese, Chinese and Korean. By Adobe", "SIL OFL 1.1"),
+              ("Comic Shanns", "A font to choose. By Shannon Miwa", "MIT"),
+              ("llama.cpp, ONNX Runtime, Python", "Run the models and the app", "MIT, MIT, PSF"),
+              ("OpenCV, NumPy, Pillow and more", "Python packages, all named in the list", "Apache 2.0, BSD, MIT and others"))
+
+    def _credits(self, b, title, rows):
+        px, p = self.px, self.look.p
+        self.words(b, title, self.look.strong).pack(anchor="w", pady=(px(20), px(6)))
+        table = tk.Frame(b, bg=p["bg"])
+        table.pack(anchor="w")
+        for i, (name, what, licence) in enumerate(rows):
+            for k, (text, colour, wrap) in enumerate(((name, "fg", px(170)), (what, "muted", px(270)), (licence, "muted", px(150)))):
+                tk.Label(table, text=text, bg=p["bg"], fg=p[colour], font=self.look.body if k == 0 else self.look.small, wraplength=wrap, justify="left", anchor="nw").grid(
+                    row=i, column=k, sticky="nw", padx=(0, px(14)), pady=px(3))
+
     def _option_about(self, b):
         self.words(b, "InkChange translates manga on your own PC. Free and open source (GNU AGPL 3.0).", wrap=self.wide).pack(anchor="w")
         self.words(b, "Ink, because most manga is drawn with it. Change, because the words are changed into another language.",
-                   colour="muted", wrap=self.wide).pack(anchor="w", pady=(self.px(8), 0))
-        self.words(b, "Who made the models, fonts and other parts, and under which licence, stands in THIRD-PARTY.md in the app's folder.",
                    colour="muted", wrap=self.wide).pack(anchor="w", pady=(self.px(8), 0))
         self._update_part(b)
         f = self._row_of(b, "Something Does Not Work?", "Copies your version, graphics card and the last errors, to paste into a report. No keys, no names of files or books.")
@@ -1265,6 +1302,15 @@ class Screens:
         Button(self._row_of(b, "The App's Folder"), self.look, "Open It", lambda: os.startfile(self.ROOT)).pack()
         Button(self._row_of(b, "Your Settings and Word Lists", "They stay on this PC. The settings hold your keys for other AIs, if you use any."),
                self.look, "Open It", lambda: os.startfile(self.PRIVATE)).pack()
+        self._credits(b, "Made for InkChange", self.OURS)
+        self._credits(b, "Made by Others, With Thanks", self.OTHERS)
+        f = self._row_of(b, "The Whole List", "Every part with its author, its licence and where it comes from (THIRD-PARTY.md), and the full texts of the licences.")
+        Button(f, self.look, "Open the List", lambda: self._open_text("THIRD-PARTY.md")).pack(side="left")
+        Button(f, self.look, "Open the Licences", lambda: os.startfile(os.path.join(self.ROOT, "licenses"))).pack(side="left", padx=self.px(10))
+
+    def _open_text(self, name):
+        """In Notepad: Windows knows no program for .md files"""
+        os.startfile("notepad.exe", arguments='"%s"' % os.path.join(self.ROOT, name))
 
     def details(self):
         """What a report needs. Anything that could name a file, a book or a key is cut out."""
@@ -1538,6 +1584,8 @@ class Screens:
         r = self.run
         if "progress" in r and not r.get("translating"):
             r["translating"] = (time.time(), r["progress"].done)
+        if "progress" in r:
+            r["progress"].translating()
         if "progress" in r and r["progress"].done < r["progress"].total:
             r["what"] = "Translating Page %d of %d" % (r["progress"].done + 1, r["progress"].total)
             pages = [p for b in r["books"] for p in b.pages]
@@ -1560,8 +1608,10 @@ class Screens:
                                      fg=self.look.p["bad"])
             self._show_page()
             return
-        if end["per_page"]:
-            self.settings["sec_per_page"] = end["per_page"]
+        if end["saved"] and "progress" in self.run:          # how long each step takes on this PC
+            pace = dict(self.settings.get("pace") or {})
+            pace[self.translator_var.get()] = self.run["progress"].learned()
+            self.settings["pace"] = pace
             self._save_quietly()
         self.end = end
         first = end["pairs"].get(end["first"])

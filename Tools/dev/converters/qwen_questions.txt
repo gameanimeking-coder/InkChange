@@ -1,0 +1,31 @@
+<|im_start|>user
+<|vision_start|><|vision_end|><|vision_start|><|vision_end|>The first picture is a cut-out from a Japanese manga page. The second picture shows its surroundings, the cut-out is marked with a red frame. Does the cut-out show written Japanese characters or punctuation (dialogue, handwriting or a drawn sound effect), or only a part of the drawing (hair, face, clothes, lines, background)? Answer with one word: TEXT or DRAWING.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+
+----
+<|im_start|>user
+<|vision_start|><|vision_end|><|vision_start|><|vision_end|>The first picture is a cut-out with Japanese writing from a manga page. The second picture shows its surroundings, the writing is marked with a red frame. What is drawn directly behind and around the writing? PAPER: plain white, black or a speech bubble. PERSON: a person or creature, body, hair, face or clothes. SCENERY: a place, objects, plants, speed lines or a pattern. Answer with one word.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+
+----
+TEXT
+----
+DRAWING
+----
+PAPER
+----
+PERSON
+----
+SCENERY
+----
+system
+user
+assistant

@@ -42,11 +42,18 @@ def latin(text):
     return not _JAPANESE.search(text) and len(re.findall(r"[A-Za-z]", text)) >= 4
 
 
+def known(text):
+    """An address, or what the user wrote down"""
+    from . import written
+    return bool(_ADDRESS.search(text)) or written.hit(text)
+
+
 def prints(units):
     """[(text, box)] of what may be a stamp: called with everything that was read."""
     out = []
+    from . import written
     for u in units:
-        if latin(u.text):
+        if latin(u.text) or written.hit(u.text):
             q = np.concatenate([np.asarray(m.pts).reshape(-1, 2) for m in getattr(u, "members", None) or [u]]) if hasattr(u, "pts") else None
             box = tuple(int(v) for v in (u.xyxy if q is None else (*q.min(axis=0), *q.max(axis=0))))
             out.append((plain(u.text), box))
@@ -185,7 +192,7 @@ def find(pages, load, log=lambda s: None, read=None):
 
     if len(pages) < 3:
         for place in places:
-            if any(_ADDRESS.search(t) for t in place[6]):
+            if any(known(t) for t in place[6]):
                 one_by_one(place)
         return marks
     for right, low, x, y, w, h, texts, jobs in places:
@@ -194,7 +201,7 @@ def find(pages, load, log=lambda s: None, read=None):
         sizes = {s for j, s, _p in pages if j in jobs}
         same = [q for q in pages if q[1] in sizes]
         step = max(1, len(same) // SAMPLE)
-        address = any(_ADDRESS.search(t) for t in texts)
+        address = any(known(t) for t in texts)
         if not address and len(set(map(str, jobs))) < max(3, 0.1 * len(same)):
             continue                                 # once or twice, and no address: something in the story
         parts, read_there = [], 0

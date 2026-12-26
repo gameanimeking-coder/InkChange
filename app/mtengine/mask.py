@@ -463,6 +463,9 @@ def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
         _spare_lines(image, out, letters, regions, det)
     for region, (line, x, y) in framed:
         _spare_frame(image, out, letters, region, line, x, y, regions)
+    for region in regions:
+        if getattr(region, "_mt_person", False):
+            _over_person(out, letters, region, regions)
     return out
 
 
@@ -837,6 +840,25 @@ def _no_artwork(image, ink, x0, y0, det):
         grown = cv2.dilate(here.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
         out &= ~(grown & (gray > np.median(gray[here]) - 40))
     return out
+
+
+def _over_person(out, letters, region, regions):
+    """Speech over a person: exactly the points of the letters go, with the thin edge and the measured
+    outline that touch them. All else the steps before had taken there is a face or clothes"""
+    height, width = out.shape
+    x1, y1, x2, y2 = _box_of(region)
+    at = np.s_[max(0, y1 - 60):min(height, y2 + 60), max(0, x1 - 60):min(width, x2 + 60)]
+    own = np.zeros(out.shape, np.uint8)
+    cv2.fillPoly(own, [np.int32(p) for p in region.lines], 1)
+    own = cv2.dilate(own[at], np.ones((7, 7), np.uint8)) > 0
+    reach = 2 + 2 * int(np.ceil(2 + getattr(region, "_mt_halo", 0))) + 1
+    exact = cv2.dilate((letters[at] & own).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach))) > 0
+    for r in regions:                                # what another text erases here stays erased
+        if r is not region:
+            for p in r.lines:
+                a, b = np.min(p, axis=0).astype(int), np.max(p, axis=0).astype(int)
+                exact[max(0, a[1] - 8 - at[0].start):max(0, b[1] + 8 - at[0].start), max(0, a[0] - 8 - at[1].start):max(0, b[0] + 8 - at[1].start)] = True
+    out[at][~exact] = 0
 
 
 def _on_banner(image, region, letters):

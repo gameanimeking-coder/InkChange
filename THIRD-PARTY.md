@@ -9,9 +9,11 @@ Our own work, under the GNU AGPL 3.0 (`LICENSE`), the font under the SIL Open Fo
 | Name | What it does | Where |
 |---|---|---|
 | **InkChange Engine** | reads the whole book first, remembers its names, then translates page by page | `app/mtengine` |
-| **InkChange Lines** | finds panels, bubbles and letters with straight lines, without a trained model | `app/mtengine/lines.py`, `see.py`, `piles.py`, `frames.py`, `ours.py`, `rooms.py` |
+| **InkChange Lines** | finds panels, bubbles and text with straight lines; panels and bubbles without a trained model, the text together with QIC | `app/mtengine/lines.py`, `see.py`, `piles.py`, `frames.py`, `ours.py`, `rooms.py`, `texts.py`, `finder.py` |
+| **InkChange Eraser** | fills paper and soft shading where the Japanese was | `app/mtengine/fill.py` |
 | **InkChange Lettering** | fits the new words into the bubbles | `app/mt_typeset.py`, `mt_place.py` |
 | **InkChange Clean** | finds the names of web sites printed on the pages and takes them out | `app/mtengine/stamps.py` |
+| **QIC** (Qwen Ink Change) | sees where writing stands on a page, whether a place is writing or drawing, and whether a person is behind it. Our judges and our small word list on top of Qwen3.5-0.8B, whose weights are unchanged (see below) | `app/mtengine/eye.py`, `eye.npz`, `models/judge` |
 | **InkChange Font** | Narrow, Regular, Slim, Tall; Latin and Russian | `fonts/InkChange-*.ttf`, drawn by `Tools/font` |
 | **InkChange window, logo, installer** | | `app/mt_screens.py`, `mt_look.py`, `Tools/dev/logo`, `Tools/installer` |
 
@@ -24,9 +26,10 @@ Everything below belongs to its authors, keeps its name and stays under its lice
 | File | Made by | Licence |
 |---|---|---|
 | `models/translator/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q4_K_P.gguf` | Google (Gemma 4), changed by HauhauCS: huggingface.co/HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive | listed as "gemma"; Google's original is Apache-2.0 |
-| `models/detection/detect-20241225.onnx` | the manga-image-translator project (github.com/zyddnys/manga-image-translator), converted to ONNX | GPL-3.0 (the project's licence) |
 | `models/inpainting/lama-manga-dynamic.onnx` | dreMaz (AnimeMangaInpainting, MIT), exported by ogkalu: huggingface.co/ogkalu/lama-manga-onnx-dynamic | Apache-2.0 |
 | `models/ocr/baberu/*` | Baberu OCR (huggingface.co/genshiai-daichi/baberu-ocr), decoders exported again for batches; trained with Manga109-s and COO | Apache-2.0, see the LICENSE file there |
+| `models/judge/qic_page.onnx` (part of QIC) | the vision encoder of Qwen3.5-0.8B by the Qwen team, Alibaba (huggingface.co/Qwen/Qwen3.5-0.8B, GGUF by Unsloth), cut out and written as ONNX by `Tools/dev/converters/cut_qwen_eye.py`; weights unchanged. The judge on top (`app/mtengine/eye.npz`) is our own | Apache-2.0 |
+| `models/judge/qic.gguf`, `qic_eyes.gguf` (part of QIC) | built on Qwen3.5-0.8B by the Qwen team, Alibaba (GGUF by Unsloth). All layers unchanged; only the word list is cut to the words of our own questions by `Tools/dev/converters/fewer_words.py` | Apache-2.0 |
 
 ## Fonts
 

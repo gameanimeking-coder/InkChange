@@ -5,7 +5,9 @@ Licence: GNU AGPL 3.0 or later, see LICENSE. The font InkChange: SIL Open
 Font License 1.1.
 Third-party models have their own licences, see THIRD-PARTY.md; full texts in
 LICENSE and licenses\. The panels (app\mtengine\ours.py) and the bubbles
-(app\mtengine\rooms.py) are found by our own code, no model.
+(app\mtengine\rooms.py) are found by our own code, no model. The text is
+found by our own code as well (texts.py, finder.py), judged by QIC (eye.py),
+which is built on Qwen3.5-0.8B. Paper and soft shading are filled by fill.py.
 
 Read this first, then "ROADMAP - resume here.txt" (what is done, what is
 next, and WHY things are the way they are), then the newest

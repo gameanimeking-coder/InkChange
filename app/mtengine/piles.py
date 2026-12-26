@@ -161,7 +161,8 @@ def _letters(seen, p, box):
     gray = np.where(kind == FRAME, 255, seen.gray).astype(np.uint8)
     gray[(kind == BUBBLE) | (kind == READ)] = 255
     from .see import things
-    lab, found = things(gray)
+    lab, found = things(gray, 14, 8)                 # what is smaller stays out below anyway
+    p.lab, p.found = lab, found
     could = []
     for t in found:
         width = t["body"] if t["hollow"] > 0.35 else t["thick"]
@@ -185,22 +186,26 @@ def _letters(seen, p, box):
 def _company(p, lab, could, tidy):
     kind = p.kind
     taken = set()
-    group = list(range(len(could)))
-
-    def root(i):
-        while group[i] != i:
-            i = group[i]
-        return i
-
-    for i, a in enumerate(could):                    # letters come in company: near each other, about as big, about as thick
-        for j in range(i):
-            b = could[j]
-            big, small = max(a["size"], b["size"]), min(a["size"], b["size"])
-            if _gap(a["box"], b["box"]) < 0.55 * big and big < 4 * small and max(a["width"], b["width"]) < 2.2 * min(a["width"], b["width"]):
-                group[root(i)] = root(j)
+    group = [-1] * len(could)
+    if could:                                        # letters come in company: near each other, about as big, about as thick
+        x1, y1, x2, y2 = np.array([t["box"] for t in could], np.int32).T
+        size, width = np.array([t["size"] for t in could], float), np.array([t["width"] for t in could], float)
+        for i in range(len(could)):
+            if group[i] >= 0:
+                continue
+            group[i], new = i, [i]
+            while new:
+                k = new.pop()
+                gap = np.hypot(np.maximum(0, np.maximum(x1, x1[k]) - np.minimum(x2, x2[k])), np.maximum(0, np.maximum(y1, y1[k]) - np.minimum(y2, y2[k])))
+                big, small = np.maximum(size, size[k]), np.minimum(size, size[k])
+                near = (gap < 0.55 * big) & (big < 4 * small) & (np.maximum(width, width[k]) < 2.2 * np.minimum(width, width[k]))
+                for j in np.flatnonzero(near):
+                    if group[j] < 0:
+                        group[j] = i
+                        new.append(int(j))
     company = {}
     for i, t in enumerate(could):
-        company.setdefault(root(i), []).append(t)
+        company.setdefault(group[i], []).append(t)
     for g in company.values():
         area = sum(t["area"] / max(0.05, 1 - t["hollow"]) for t in g)
         size = max(t["size"] for t in g)
@@ -211,17 +216,19 @@ def _company(p, lab, could, tidy):
         if not sure and np.median([t["width"] for t in g]) < 3 and sum(t["bent"] for t in g) < 0.25 * many:
             continue                                 # only straight thin strokes side by side: hatching
         taken.update(t["k"] for t in g)
-        p.letters.append(dict(sure=sure, tidy=tidy, box=(min(t["box"][0] for t in g), min(t["box"][1] for t in g), max(t["box"][2] for t in g), max(t["box"][3] for t in g)), things=many))
-        m = np.isin(lab, [t["k"] for t in g])
+        p.letters.append(dict(sure=sure, tidy=tidy, box=(min(t["box"][0] for t in g), min(t["box"][1] for t in g), max(t["box"][2] for t in g), max(t["box"][3] for t in g)), things=many, parts=[(t["k"], t["box"]) for t in g]))
+        # only the part of the page the group stands on
+        a, b, c, d = max(0, p.letters[-1]["box"][0] - 2), max(0, p.letters[-1]["box"][1] - 2), p.letters[-1]["box"][2] + 2, p.letters[-1]["box"][3] + 2
+        m = np.isin(lab[b:d, a:c], [t["k"] for t in g])
         for t in g:
             if t["hollow"] > 0.35:                   # an outlined letter with what it holds
                 x1, y1, x2, y2 = t["box"]
                 q = np.pad((lab[y1:y2, x1:x2] == t["k"]).astype(np.uint8), 1)
                 edge, _ = cv2.findContours(q, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
                 cv2.drawContours(q, edge, -1, 1, -1)
-                m[y1:y2, x1:x2] |= q[1:-1, 1:-1] > 0
-        m = _grow(m, 3) & (kind == DRAWING)
-        kind[m] = SURE if sure else MAYBE
+                m[y1 - b:y2 - b, x1 - a:x2 - a] |= q[1:-1, 1:-1] > 0
+        m = _grow(m, 3) & (kind[b:d, a:c] == DRAWING)
+        kind[b:d, a:c][m] = SURE if sure else MAYBE
     return taken
 
 

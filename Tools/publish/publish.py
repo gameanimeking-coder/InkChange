@@ -2,6 +2,9 @@
 
     python Tools/publish/publish.py "What is new"          quick update: new version, checks, push
     python Tools/publish/publish.py "What is new" --full   the same, and builds and uploads installer and zip
+        --number 2.0.0   the version to be, instead of counting on
+        --by-hand        without GitHub's own tool: stops before the upload, says what to put on the release page;
+                         when installer and zip are really there: publish.py --finish
     python Tools/publish/publish.py "What changed" --page  only the page on GitHub (README.md, docs/page): no new version
     python Tools/publish/publish.py --dry                  only shows what would go out
     python Tools/publish/publish.py --manifest             writes app/manifest.json for a package
@@ -68,13 +71,13 @@ def manifest(notes=""):
 
 # Models the program no longer needs. Nobody has to download anything for that, so they still count
 # in the sum as if they were there. Empty this list with the next full version.
-GONE = {"app/models/bubbles/kitsumed_bubble_seg.onnx": 108982949, "app/models/bubbles/ogkalu_detector.onnx": 168481531}
+GONE = {}
 
 
 def base_now():
     """Models, Python and packages, as one sum: when it changes a quick update is not enough."""
     h = hashlib.sha256()
-    for top in ("models/detection", "models/inpainting", "models/ocr", "app/models", "runtime/llama"):
+    for top in ("models/inpainting", "models/ocr", "models/judge", "app/models", "runtime/llama"):
         there = {}
         for r, d, fs in os.walk(os.path.join(ROOT, top)):
             for f in fs:
@@ -131,12 +134,26 @@ def copy_out():
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("notes", nargs="?", default="")
-    for o in ("--full", "--dry", "--manifest", "--same-version", "--no-tests", "--page"):
+    for o in ("--full", "--dry", "--manifest", "--same-version", "--no-tests", "--page", "--by-hand", "--finish"):
         a.add_argument(o, action="store_true")
+    a.add_argument("--number", default="")
     a = a.parse_args()
     if a.manifest:
         json.dump(manifest(), open(os.path.join(ROOT, "app", "manifest.json"), "w"))
         print(json.load(open(VERSION, encoding="utf-8"))["version"])
+        return
+    if a.finish:                                     # the packages are on the release page: now everybody is told
+        v = json.load(open(VERSION, encoding="utf-8"))["version"]
+        import urllib.request
+        there = json.load(urllib.request.urlopen("https://api.github.com/repos/%s/releases/tags/v%s" % (json.load(open(VERSION, encoding="utf-8"))["repo"], v), timeout=30))
+        want = {n.replace(" ", "."): os.path.getsize(os.path.join(ROOT, "..", n)) for n in ("InkChange Setup.exe", "InkChange Portable.zip")}
+        have = {q["name"]: q["size"] for q in there["assets"] if q["state"] == "uploaded"}
+        if any(have.get(n) != size for n, size in want.items()) or there["draft"]:
+            stop("The packages are not all on the release page yet: wanted %s, there %s" % (want, have))
+        run(["git", "push", "-q", "origin", "HEAD:main"], PUBLIC)
+        run(["git", "add", "app/version.json"])
+        run(["git", "commit", "-q", "-m", "Published %s" % v], quiet=True)
+        say("DONE: %s is out. Everyone sees it the next time InkChange starts." % v)
         return
     bad = private()
     if bad:
@@ -165,8 +182,8 @@ def main():
         run(["git", "push", "-q", "origin", "HEAD:main"], PUBLIC)
         say("\nDONE: the page is new. The version stays %s, nobody is asked to update." % v["version"])
         return
-    tool = gh() if a.full else ""
-    if a.full and subprocess.run([tool, "auth", "status"], capture_output=True).returncode:
+    tool = gh() if a.full and not a.by_hand else ""
+    if tool and subprocess.run([tool, "auth", "status"], capture_output=True).returncode:
         stop("Not signed in to GitHub. Once: gh auth login")
     changed = base_now() != v.get("sum", base_now())
     if changed and not a.full:
@@ -178,7 +195,7 @@ def main():
             stop("The self-test found something:\n" + "\n".join(x for x in got.splitlines() if "FAIL" in x)[:800])
     if not a.same_version:
         n = [int(x) for x in v["version"].split(".")]
-        v["version"] = "%d.%d.%d" % (n[0], n[1] + 1, 0) if a.full else "%d.%d.%d" % (n[0], n[1], n[2] + 1)
+        v["version"] = a.number or ("%d.%d.%d" % (n[0], n[1] + 1, 0) if a.full else "%d.%d.%d" % (n[0], n[1], n[2] + 1))
         if changed:
             v["base"] += 1
     v["sum"] = base_now()
@@ -201,6 +218,10 @@ def main():
             run(["cmd", "/c", os.path.join(ROOT, "Tools", bat)], stdin=subprocess.DEVNULL, env=dict(os.environ, MT_NOPAUSE="1"))
         packs = [os.path.abspath(os.path.join(ROOT, "..", n)) for n in ("InkChange Setup.exe", "InkChange Portable.zip")]
         text = a.notes + "\n\nSHA-256\n" + "\n".join("    %s  %s" % (sha(p), os.path.basename(p).replace(" ", ".")) for p in packs)
+        if a.by_hand:
+            open(os.path.join(ROOT, "..", "InkChange release notes.txt"), "w", encoding="utf-8", newline="\n").write(text)
+            say("\nREADY: tag %s is pushed. Make the release from it on GitHub with the two packages and the text in 'InkChange release notes.txt', then: publish.py --finish" % tag)
+            return
         say("Uploading %.1f GB..." % (sum(map(os.path.getsize, packs)) / 1e9))
         run([tool, "release", "create", tag, *packs, "--title", "InkChange " + v["version"], "--notes", text, "--latest"], PUBLIC)
     run(["git", "push", "-q", "origin", "HEAD:main"], PUBLIC)

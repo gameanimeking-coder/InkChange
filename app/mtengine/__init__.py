@@ -7,7 +7,7 @@ there is no PyTorch. The upstream manga-image-translator engine served only
 as a behaviour reference and as the yardstick results were checked against.
 
 Stages
-  detect      text lines from the DBNet probability map (DB algorithm)
+  finder      text lines by the line method (texts.py), judged by QIC (eye.py)
   read        Baberu OCR + colours measured from the page
   group       lines -> speech regions
   translate   the built-in AI / any OpenAI-compatible service / Gemini

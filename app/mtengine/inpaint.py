@@ -1,6 +1,7 @@
 """
 mtengine.inpaint  -  redraw the page where the Japanese was
 ===========================================================
+Paper and soft shading are filled by our own line method first (fill.py, 2026-12-26); the rest here.
 Written for InkChange. Manga LaMa (Big-LaMa fine-tuned on manga) as ONNX
 on the GPU through Vulkan. Only the masked pixels are taken from the result,
 everything else stays exactly the original.
@@ -92,9 +93,18 @@ class Inpainter:
 
     def fill(self, image, mask, size=2048, log=None):
         """-> the page with the masked pixels redrawn (new array)."""
+        mask = np.array(mask, copy=False, subok=False)      # sounds.py hands over a kind of its own
         hole = mask >= 127
         if not hole.any():
             return image.copy()
+        if os.environ.get("MT_OWN_ERASER", "1") != "0":     # paper and soft shading: our own lines, nearer to the original
+            from . import fill
+            image, left = fill.fill(image, hole)
+            if log:
+                log("Inpainting by our own lines: %d%%" % round(100 * (1 - float(left.sum()) / float(hole.sum()))))
+            if not left.any():
+                return image
+            hole, mask = left, left.astype(np.uint8) * 255
         if max(image.shape[:2]) <= size or min(image.shape[:2]) < STEP or os.environ.get("MT_WINDOWS", "1") == "0":
             return self._whole(image, mask, size, log)
         places, labels, large = windows(hole, size)

@@ -35,7 +35,7 @@ def app(**over):
                 maskdil_var=V(30), ts_scale=V(0.748),
                 upper_var=V(True), sizepref_var=V("Compact  (more breathing room)"),
                 renderer_var=V("Our typesetter  (NEW - measured fit)"),
-                autowm_var=V(True), lossless_var=V(True))
+                autowm_var=V(True), wmtext_var=V(""), lossless_var=V(True))
     vals.update(over)
     for k, v in vals.items(): setattr(a, k, v)
     a._manual_dir = lambda: "/tmp/_manual"

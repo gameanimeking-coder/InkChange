@@ -117,10 +117,11 @@ def _shape(full, bw, bh):
 
 # ---------------------------------------------------------------- things: what one line after the other runs into
 
-def things(gray):
+def things(gray, least=8, side=0):
     """Every single dark thing on the page with its measures, whatever it is and however small.
     thick: from going in to coming out. body: the same when a hollow thing counts as filled (a white
-    or grey letter is only an outline). blank: how much of the first step outward is paper."""
+    or grey letter is only an outline). blank: how much of the first step outward is paper.
+    least, side: smaller ones are named, not measured."""
     h, w = gray.shape
     n, lab, st, mid = cv2.connectedComponentsWithStats((gray < 130).astype(np.uint8), connectivity=8)
     out = []
@@ -128,7 +129,7 @@ def things(gray):
         x, y, bw, bh, area = (int(v) for v in st[k])
         thing = dict(k=k, box=(x, y, x + bw, y + bh), mid=(float(mid[k][0]), float(mid[k][1])), size=max(bw, bh), area=area,
                      thick=1.0, body=1.0, even=1.0, blank=0.0, hollow=0.0, holes=0)
-        if 8 <= area and max(bw, bh) < 0.4 * h:
+        if least <= area and side <= max(bw, bh) < 0.4 * h:
             p = 6
             x0, y0, x1, y1 = max(0, x - p), max(0, y - p), min(w, x + bw + p), min(h, y + bh + p)
             m = np.pad((lab[y0:y1, x0:x1] == k).astype(np.uint8), 1)
