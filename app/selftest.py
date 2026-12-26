@@ -1677,9 +1677,9 @@ def main():
     print("  INKCHANGE - full self test")
     print("=" * 62)
     src = gui_source()
-    suites = [("typesetter", "mt_typeset.py"), ("varied pages", "mt_typeset_stress.py"),
+    suites = [("typesetter", "mt_typeset.py"),
               ("GUI wiring", "gui_wiring_test.py"), ("speed", "mt_speed.py"),
-              ("the window", "mt_window_test.py"), ("zip files", "mt_zip.py"), ("updates", "mt_update_test.py"),
+              ("the window", "mt_window_test.py"), ("zip files", "mt_zip.py"), ("updates", "mt_update_test.py"), ("graphics cards", "mt_cards_test.py"),
               ("AI setup", "mt_services_test.py"), ("moans", "mt_moans.py"),
               ("drawn sounds", "mtengine.sounds"), ("names of web sites on the pages", "mtengine.stamps"), ("second look at bubbles", "mtengine.reread"),
               ("furigana", "mtengine.ruby"),
@@ -1687,6 +1687,8 @@ def main():
               ("reading the whole book first", "mtengine.rounds")]
     running = [(n, f, start_suite(f)) for n, f in suites]
     extra = sum(finish_suite(*r) for r in running)
+    # it measures how fast the lettering is: beside the others it measured how busy the PC was (2026-12-26)
+    extra += finish_suite("varied pages", "mt_typeset_stress.py", start_suite("mt_typeset_stress.py"))
     test_console_encoding()
     test_installer()
     test_settings_round_trip(src)

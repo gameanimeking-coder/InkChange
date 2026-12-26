@@ -26,7 +26,7 @@ def settings(engine):
     skip = {"MT_STOP_FILE", "MT_RESULT_DIR", "MT_PERF", "MT_OCR_BATCH", "MT_READ_DIR", "MT_TS_DUMP", "MT_TS_DUMP_GOES_ON",
             # only how the English is drawn and saved: a new letter size read the whole book again
             "MT_FILL", "MT_MIN_FONT", "MT_TS_UPPER", "MT_TS_SCALE", "MT_TS_MIN_FONT", "MT_TS_FIXED", "MT_TS_OFFSET",
-            "MT_TS_SHRINK", "MT_TS_GROW", "MT_TS_NOWM", "MT_TYPESET", "MT_LOSSLESS_WEBP"}
+            "MT_TS_SHRINK", "MT_TS_GROW", "MT_TS_NOWM", "MT_TYPESET", "MT_LOSSLESS_WEBP", "MT_CARD"}
     return (engine.config["detector"], engine.target_lang, bool(os.environ.get("MT_TS_DUMP", "").strip()),
             sorted((k, v) for k, v in os.environ.items() if k.startswith("MT_") and k not in skip))
 

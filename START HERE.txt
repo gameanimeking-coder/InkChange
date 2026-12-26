@@ -46,7 +46,12 @@ GOOD TO KNOW
   - The first half of the time the book is only read, so that names and
     words are the same on every page. Translating the same book once
     more takes about half as long.
-  - Options, Speed: a PC with enough memory can use full power.
+  - Options, Speed: a PC with enough memory can use full power. On a
+    laptop with two graphics chips the app takes the strong one; you
+    can change that there.
+  - Something does not work? Options, About, "Copy the Details", and
+    paste it into a report on GitHub. It holds no keys and no names
+    of your files or books.
   - Options, Window: colours, letter size, and whether the app goes on
     beside the clock when you close its window.
   - Everything but the translation by an AI in the cloud happens on your

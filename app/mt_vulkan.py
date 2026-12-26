@@ -23,7 +23,9 @@ GPU ONLY (user's rule, 2026-12-20: "nothing should run on CPU")
 
 Settings (environment):
   MT_GPU_BACKEND   Vulkan (default) | D3D12 | cpu
-  MT_GPU_ADAPTER   adapter index, default 0
+  MT_CARD          saving = the built-in chip of a laptop; else its strong card (mt_cards.py)
+  MT_GPU_ADAPTER   adapter index in the plugin's own list; beats MT_CARD
+  MT_GPU_LIKE      old = act like a weak card, to try it: no half precision, 1 GB in one piece
   MT_GPU_CACHE     how graphics memory is kept for reuse: bucket (the
                    plugin's default) | lazyRelease | simple | disabled
 """
@@ -83,13 +85,39 @@ def _device():
         return None
     try:
         ort.register_execution_provider_library("webgpu", lib)
-        _STATE["device"] = next((d for d in ort.get_ep_devices()
-                                 if d.ep_name == w.get_ep_name()), None)
+        _STATE["device"] = _same_card([d for d in ort.get_ep_devices() if d.ep_name == w.get_ep_name()])
         if _STATE["device"] is None:
             _STATE["error"] = "no Vulkan-capable GPU found"
     except Exception as e:
         _STATE["error"] = "GPU plugin failed to start (%s)" % e
     return _STATE["device"]
+
+
+def _same_card(devices):
+    """Of the plugin's cards the one mt_cards has chosen. It only names the card and its memory:
+    which one really works is decided by powerPreference below, the plugin does not look at the
+    device it is given (0.6.0; onnxruntime issue 33803)."""
+    import mt_cards
+    want = mt_cards.best()
+    if want and want["luid"] is not None:
+        for d in devices:
+            if dict(d.device.metadata).get("LUID") == str(want["luid"]):
+                return d
+    return devices[0] if devices else None
+
+
+def _model(path):
+    """The file, or for a card without half precision (GTX 10 and older) the same model in full."""
+    import mt_cards
+    if mt_cards.half():
+        return path
+    import mt_widen
+    with open(path, "rb") as f:
+        data = f.read()
+    if not mt_widen.halves(data):
+        return path
+    _say("%s: written in full precision for this card" % os.path.basename(path))
+    return mt_widen.wide(data)
 
 
 def session(path, label=None, dims=None):
@@ -113,12 +141,16 @@ def session(path, label=None, dims=None):
                     so.add_free_dimension_override_by_name(k, int(v))
                 options = {
                     "dawnBackendType": "D3D12" if backend.upper() == "D3D12" else "Vulkan",
-                    "adapterIndex": os.environ.get("MT_GPU_ADAPTER", "0")}
+                    "powerPreference": "low-power" if os.environ.get("MT_CARD") == "saving" else "high-performance"}
+                if os.environ.get("MT_GPU_LIKE") == "old":       # Intel chips: 1 GB in one piece. 256 MB is too little (2026-12-26)
+                    options.update(maxStorageBufferBindingSize=str(1 << 30), maxStorageBuffersPerShaderStage="8", disableFeatures="subgroupMatrix")
+                if os.environ.get("MT_GPU_ADAPTER"):
+                    options["adapterIndex"] = os.environ["MT_GPU_ADAPTER"]
                 cache = os.environ.get("MT_GPU_CACHE")
                 if cache:
                     options["storageBufferCacheMode"] = cache
                 so.add_provider_for_devices([dev], options)
-                s = ort.InferenceSession(path, sess_options=so)
+                s = ort.InferenceSession(_model(path), sess_options=so)
                 if s.get_providers()[0] == "WebGpuExecutionProvider":
                     _say("%s on the GPU (%s)" % (label, backend))
                     return s
@@ -144,7 +176,7 @@ def status():
     if dev is None:
         return "GPU unavailable: %s" % _STATE["error"]
     try:
-        return "GPU: %s (Vulkan)" % dev.device.vendor
+        return "GPU: %s (Vulkan)" % (dict(dev.device.metadata).get("Description") or dev.device.vendor)
     except Exception:
         return "GPU: Vulkan"
 

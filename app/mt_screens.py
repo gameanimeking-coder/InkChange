@@ -61,6 +61,17 @@ def count(n, what):
     return "%d %s%s" % (n, what, "" if n == 1 else "s")
 
 
+
+def clean_of_names(line):
+    """A line of the log without paths, file names, addresses, keys and Japanese."""
+    line = re.sub(r"(?i)https?://\S+", "<address>", line)
+    line = re.sub(r"(?i)(\b[a-z]:[\\/]|\\\\)[^\"'<>|]*?\.(?:png|jpe?g|webp|bmp|tiff?|zip|cbz|onnx|gguf|json|txt|py|dll|exe)\b", "<path>", line)
+    line = re.sub(r"(?i)(\b[a-z]:[\\/]|\\\\)[^\"'<>|]*", "<path>", line)
+    line = re.sub(r"(?i)[^\"':\]>]*\.(?:png|jpe?g|webp|bmp|tiff?|zip|cbz)\b", " <page>", line)     # a name may have blanks in it
+    line = re.sub(r"[A-Za-z0-9_\-]{24,}", "<key?>", line)
+    return re.sub(r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]+", "<text>", line)
+
+
 class Progress:
     """How far a run is, from 0 to 1. A book is read before its first page is translated, so
     counting finished pages alone stood at 0% for almost half the time. Never goes back."""
@@ -1177,7 +1188,22 @@ class Screens:
         Button(self._row_of(b, "Now: " + ("Full Power" if full else "Saving Memory"),
                             "Full power is faster and needs more memory. The app checks first whether this PC can do it. The pages look the same."),
                self.look, "Check This PC\u2026", self._open_performance).pack()
+        self._card_part(b)
         self._switch(b, "Use the Graphics Card", self.gpu_var, "Leave this on. Without it everything runs on the processor, many times slower.")
+
+    CARDS = ("The strong card (recommended)", "The built-in chip (slower, saves power)")
+
+    def _card_part(self, b):
+        """Which card works. A choice only where there is one: a laptop with two."""
+        import mt_cards
+        found = mt_cards.cards()
+        if {"built-in", "separate"} <= {c["kind"] for c in found}:
+            Pick(self._row_of(b, "Graphics Card", "This PC has %s." % " and ".join(c["name"] for c in found)), self.look, "", self.card_var,
+                 self.CARDS, width=min(420, self.wide), on_change=self._save_quietly).pack()
+        elif found:
+            self._row_of(b, "Graphics Card", mt_cards.choose(found)["name"])
+        else:
+            self._row_of(b, "No Graphics Card with Vulkan Found", "Update the driver of your graphics card, from NVIDIA, AMD or Intel. (%s)" % mt_cards.ERROR)
 
     def _option_window(self, b):
         self.theme_var.set(self._theme_name())
@@ -1231,9 +1257,39 @@ class Screens:
         self.words(b, "Who made the models, fonts and other parts, and under which licence, stands in THIRD-PARTY.md in the app's folder.",
                    colour="muted", wrap=self.wide).pack(anchor="w", pady=(self.px(8), 0))
         self._update_part(b)
+        f = self._row_of(b, "Something Does Not Work?", "Copies your version, graphics card and the last errors, to paste into a report. No keys, no names of files or books.")
+        Button(f, self.look, "Copy the Details", self.copy_details).pack(side="left")
+        Button(f, self.look, "Report It on GitHub", self._report_page).pack(side="left", padx=self.px(10))
+        self.details_lbl = self.words(f, "", self.look.small, "muted")
+        self.details_lbl.pack(side="left")
         Button(self._row_of(b, "The App's Folder"), self.look, "Open It", lambda: os.startfile(self.ROOT)).pack()
         Button(self._row_of(b, "Your Settings and Word Lists", "They stay on this PC. The settings hold your keys for other AIs, if you use any."),
                self.look, "Open It", lambda: os.startfile(self.PRIVATE)).pack()
+
+    def details(self):
+        """What a report needs. Anything that could name a file, a book or a key is cut out."""
+        import mt_cards
+        import mt_hardware
+        import mt_home
+        import mt_perf
+        m = mt_hardware.ram()
+        out = ["InkChange %s, %s" % (mt_update.here()["version"], "installed" if mt_home.INSTALLED else "unpacked"), mt_cards.report(),
+               "RAM %.0f GB, %.1f free; %s; graphics card %s" % (m["total_mb"] / 1024, m["free_mb"] / 1024, "full power" if mt_perf.state().get("mode") == "full"
+                                                                 else "saving memory", "on" if self.gpu_var.get() else "off")]
+        log = "".join(self._runs[-1]["chunks"]) if self._runs else ""
+        bad = [x.strip() for x in log.splitlines() if re.search(r"STOPPED|\bERROR\b|Error\b|\[!\]|could not|cannot run|Traceback|out of memory|code \d", x) and " => " not in x]
+        out += ["", "Last errors:"] + ([clean_of_names(x)[:300] for x in dict.fromkeys(bad)][-8:] or ["none"])
+        return "\n".join(out)
+
+    def copy_details(self):
+        text = self.details()
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.details_lbl.configure(text="Copied, %s." % count(text.count("\n") + 1, "line"))
+
+    def _report_page(self):
+        import webbrowser
+        webbrowser.open("https://github.com/%s/issues/new" % mt_update.here()["repo"])
 
     # ------------------------------------------------------------------ updates ----
     def _update_part(self, b):

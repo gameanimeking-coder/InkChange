@@ -84,7 +84,8 @@ This is version 1.0, made by one person with AI coding assistants, and tried on 
 - **Sounds** drawn into the artwork stay Japanese. That is on purpose, but it means a page is not fully translated.
 - **The translation itself.** The built-in AI is small. It gets jokes, and who is speaking, wrong. Do not take it for a professional translation. A big AI of your choice does better, but costs money and sends the text to its maker.
 - **Panels.** On pages without clear frames the reading order can be wrong.
-- **Not tried:** NVIDIA and Intel cards, Windows 10, and every manga that is not one of our four test books.
+- **NVIDIA and Intel cards:** the app is made for them, but it has **never run on a real one**. We only made our AMD card act weaker: no half precision, like the GTX 10 series, and memory blocks of 1 GB, like Intel chips. That worked. If you have such a card, please [tell us](https://github.com/gameanimeking-coder/InkChange/issues) how it goes, also when it works. Options, About, **Copy the Details** gives you what to paste.
+- **Not tried:** Windows 10, and every manga that is not one of our four test books.
 
 **The plan:** replace the borrowed parts with our own code, one after the other, the way the panel finder was replaced. The text finder and the reader come first, because the invented sentences start there. The stray marks and most of the small lettering are faults in our own code, and are ours to fix. This is a plan, not a promise.
 

@@ -57,6 +57,8 @@ errors = []
 tk.Tk.report_callback_exception = lambda self, *a: (errors.append(str(a[1])), traceback.print_exception(*a))
 root = (G.TkinterDnD.Tk if G._HAS_DND else tk.Tk)()
 root.withdraw()
+clip = []                                    # what the user has copied is not touched either
+root.clipboard_clear, root.clipboard_append = clip.clear, clip.append
 
 
 class Engine:
@@ -344,7 +346,7 @@ def main():
         app.show_option(s)
         pump(most=0.03)
         for w in list(every((L.Button, L.Pick, L.Switch, L.Slide), app.option_room)):
-            if not w.winfo_exists() or getattr(w, "text", "") in ("Mark the Spot\u2026", "AI Setup\u2026", "Open It", "Look for an Update"):
+            if not w.winfo_exists() or getattr(w, "text", "") in ("Mark the Spot\u2026", "AI Setup\u2026", "Open It", "Look for an Update", "Report It on GitHub"):
                 continue
             if isinstance(w, L.Slide):
                 w._to(type("E", (), {"x": 9999})), w._to(type("E", (), {"x": 0})), w.event_generate("<Right>")
@@ -378,7 +380,7 @@ def main():
     for var, v in ((app.ts_scale, 1.3), (app.fontmin_var, 20), (app.upper_var, False), (app.maskdil_var, 14), (app.lossless_var, False), (app.autowm_var, False),
                    (app.steady_var, False), (app.sizepref_var, list(G.TEXT_SIZE_PREF)[2]), (app.sens_var, "Normal"), (app.pad_var, list(G.BOX_PADDING)[0]),
                    (app.inpsize_var, "Balanced (1024)"), (app.lang_var, "French"), (app.gpu_var, False), (app.upscale_var, "Always 2x"),
-                   (app.font_var, "Comic Shanns 2"), (app.wm_fill_var, "White"), (app.tray_var, True), (app.panel_vars["Details"], True), (app.update_var, False)):
+                   (app.font_var, "Comic Shanns 2"), (app.wm_fill_var, "White"), (app.tray_var, True), (app.panel_vars["Details"], True), (app.update_var, False), (app.card_var, app.CARDS[1])):
         var.set(v)
     now = app._current_settings()
     same = [k for k in now if now[k] == before[k] and k not in ("theme", "theme_like_windows", "ui_scale", "dpi_scale", "translator", "output", "providers",
@@ -437,7 +439,12 @@ def main():
     entry = next(w for w in every(G.ttk.Entry, app.tabs["wording"]) if not isinstance(w, G.ttk.Combobox))
     entry.delete(0, "end"), entry.insert(0, "NO WAY")
     next(b for b in every(G.ttk.Button, app.tabs["wording"]) if b["text"] == "Save This Page").invoke()
-    pump(lambda: Image.open(page).size != size, 20)
+    def new_size():
+        try:
+            return Image.open(page).size
+        except OSError:                       # looked just while the page is being replaced
+            return size
+    pump(lambda: new_size() != size, 20)
     check("your own wording goes into the finished page itself", Image.open(page).size == (300, 400) and len(files(out)) == count, (Image.open(page).size, page))
     pump(most=0.3)
     app.tabs["wording"].shut()
@@ -500,6 +507,33 @@ def main():
     app._on_translating()
     check("...then the newest finished one", app.run["picture"] == "new.png")
     app.run, app.mode = {}, "ready"
+
+    print("\ngraphics cards")
+    import mt_cards
+    kept = mt_cards._CACHE
+    one = {"kind": "separate", "memory_mb": 6144, "index": 1, "half": True, "luid": 1, "driver": "1", "vulkan": "1.3.0", "biggest_buffer_mb": 4095, "vendor": 1, "name": "Card A"}
+    lists = lambda: [w for w in every(L.Pick, app.option_room)]                                                    # noqa: E731
+    words = lambda: " ".join(w.cget("text") for w in every(tk.Label, app.option_room))                             # noqa: E731
+    app = fresh()
+    mt_cards._CACHE = [one]
+    app.show_option("Speed")
+    check("one card: its name, and nothing to choose", "Card A" in words() and not lists() and "MT_CARD" not in app._build_env("builtin"))
+    mt_cards._CACHE = [dict(one, kind="built-in", name="Chip B", index=0), one]
+    app.show_option("Speed")
+    check("a laptop with two: a choice, the strong one first", len(lists()) == 1 and "Chip B and Card A" in words() and app.card_var.get() == app.CARDS[0])
+    app.card_var.set(app.CARDS[1])
+    check("the built-in chip chosen: the engine is told, and it is kept", app._build_env("builtin").get("MT_CARD") == "saving" and app._current_settings()["card"] == "saving")
+    check("...also the next time", fresh(card="saving").card_var.get() == app.CARDS[1])
+    mt_cards._CACHE = []
+    app.show_option("Speed")
+    check("no card: what to do is said", "Update the driver" in words())
+    mt_cards._CACHE = [one]
+    app._runs.append({"title": "x", "chunks": ["ok line\n", "[!] C:/Users/you/My Secret Book/01.png could not be read\n", "ERROR the card is full\n"]})
+    app.show_option("About")
+    app.copy_details()
+    text = "".join(clip)
+    check("the details for a report: version, card, errors, no names", all(x in text for x in ("InkChange ", "Card A", "the card is full")) and "Secret" not in text and "ok line" not in text, text)
+    mt_cards._CACHE = kept
 
     print("\nupdates")
     app = fresh()

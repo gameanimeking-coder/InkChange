@@ -169,8 +169,9 @@ def shortage():
         short = []
         if g and g["discrete"] and g["free_mb"] is not None and g["free_mb"] < BASELINE_VRAM:
             short.append("%s graphics memory (needs %s)" % (_gb(g["free_mb"]), _gb(BASELINE_VRAM)))
-        if r["free_mb"] < BASELINE_RAM:
-            short.append("%s RAM (needs %s)" % (_gb(r["free_mb"]), _gb(BASELINE_RAM)))
+        ram = BASELINE_RAM + (BASELINE_VRAM if g and not g["discrete"] else 0)       # a built-in chip works in the RAM
+        if r["free_mb"] < ram:
+            short.append("%s RAM (needs %s)" % (_gb(r["free_mb"]), _gb(ram)))
         return ("Only %s free. Close other programs if this run fails or is very slow."
                 % " and ".join(short)) if short else ""
     except Exception:

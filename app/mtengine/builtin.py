@@ -150,6 +150,22 @@ def _end_with_us(process):
     return job                                                 # keep it: closing it ends the server
 
 
+def _one_card():
+    """With several cards llama.cpp takes them all, or none we know of: name ours (mt_cards.py)."""
+    env = dict(os.environ)
+    try:
+        import mt_cards
+        card = mt_cards.best()
+        if card and len(mt_cards.cards()) > 1 and "GGML_VK_VISIBLE_DEVICES" not in env:
+            env["GGML_VK_VISIBLE_DEVICES"] = str(card["index"])
+    except Exception as e:                             # noqa: BLE001 - then as llama.cpp likes
+        logger.warning("The graphics cards could not be read (%s)", e)
+    if env.get("MT_GPU_LIKE") == "old":
+        env.update(GGML_VK_DISABLE_F16="1", GGML_VK_DISABLE_COOPMAT="1", GGML_VK_DISABLE_COOPMAT2="1", GGML_VK_DISABLE_BFLOAT16="1",
+                   GGML_VK_DISABLE_INTEGER_DOT_PRODUCT="1", GGML_VK_FORCE_MAX_BUFFER_SIZE=str(1 << 30), GGML_VK_FORCE_MAX_ALLOCATION_SIZE=str(1 << 30))
+    return env
+
+
 class Server:
     def __init__(self):
         self.process = self._job = self._log = None
@@ -174,7 +190,7 @@ class Server:
         self.process = subprocess.Popen(
             [server_path(), "-m", find_model(), "-ngl", "0" if cpu else "99", "-c", "6144",
              "-np", "1", "--host", "127.0.0.1", "--port", str(port), "--jinja", "--reasoning-budget", "0", "--no-webui"],
-            stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log,
+            stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log, env=_one_card(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self._job = _end_with_us(self.process)
         while time.time() - began < 120:

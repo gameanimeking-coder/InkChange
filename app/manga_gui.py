@@ -694,6 +694,7 @@ class App(mt_screens.Screens):
         self.box_status = tk.StringVar(value="")
         self.steady_var = tk.BooleanVar(value=self.settings.get("steady", True))
         self.gpu_var = tk.BooleanVar(value=self.settings.get("use_gpu", True))
+        self.card_var = tk.StringVar(value=self.CARDS[1 if self.settings.get("card") == "saving" else 0])
         shown = self.settings.get("panels") or (["Log"] if self.settings.get("show_log") else [])
         self.panel_vars = {n: tk.BooleanVar(value=n in shown) for n in self.PANELS}
         self.update_var = tk.BooleanVar(value=self.settings.get("look_for_updates", True))
@@ -1251,6 +1252,7 @@ class App(mt_screens.Screens):
             "lossless_output": bool(self.lossless_var.get()),
             "auto_wm": bool(self.autowm_var.get()), "wm_fill": self.wm_fill_var.get(),
             "steady": bool(self.steady_var.get()), "use_gpu": bool(self.gpu_var.get()),
+            "card": "saving" if self.card_var.get() == self.CARDS[1] else "strong",
             "look_for_updates": bool(self.update_var.get()),
             "tray_told": bool(self.settings.get("tray_told")),
             "panels": [n for n in self.PANELS if self.panel_vars[n].get()], "show_log": False, "close_to_tray": bool(self.tray_var.get()),
@@ -1312,6 +1314,9 @@ class App(mt_screens.Screens):
         # GPU on = Vulkan (default); off = the CPU is allowed on purpose
         _gpu = getattr(self, "gpu_var", None)
         env["MT_GPU_BACKEND"] = "cpu" if (_gpu is not None and not bool(_gpu.get())) else "Vulkan"
+        _card = getattr(self, "card_var", None)
+        if _card is not None and _card.get() == self.CARDS[1]:
+            env["MT_CARD"] = "saving"
         env["MT_MIN_FONT"] = str(max(6, self._num(self.fontmin_var, 12, int) or 12))
         if self._use_typesetter():
             ts = self._typeset_opts()

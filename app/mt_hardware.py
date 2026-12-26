@@ -71,7 +71,8 @@ def _counters(path):
 
 def gpu():
     """The card the models run on, or None when Vulkan finds none.
-    used_mb/free_mb are None if Windows does not report them."""
+    used_mb/free_mb are None if Windows does not report them. A built-in chip has next to no
+    memory of its own (Windows says 128 MB) and works in the PC's: that is what counts then."""
     import mt_vulkan
     dev = mt_vulkan._device()
     if dev is None:
@@ -87,8 +88,13 @@ def gpu():
         used = int(sum(rows) / MB) if rows else None
     except (KeyError, ValueError):
         pass
-    return {"name": meta.get("Description") or dev.device.vendor,
-            "discrete": meta.get("Discrete") == "1", "total_mb": total, "used_mb": used,
+    name = meta.get("Description") or dev.device.vendor
+    if meta.get("Discrete") != "1":
+        import mt_cards
+        card, pc = mt_cards.best(), ram()
+        most = card["memory_mb"] if card and card["kind"] == "built-in" and card["memory_mb"] else pc["total_mb"] // 2
+        return {"name": name, "discrete": False, "total_mb": most, "used_mb": None, "free_mb": min(most, pc["free_mb"])}
+    return {"name": name, "discrete": True, "total_mb": total, "used_mb": used,
             "free_mb": None if used is None else max(0, total - used)}
 
 
