@@ -51,6 +51,10 @@ def _within(a, b):
     return max(0, w) * max(0, h) / max(1, (a[2] - a[0]) * (a[3] - a[1]))
 
 
+def _size(b):
+    return max(1.0, (b[2] - b[0]) * (b[3] - b[1]))
+
+
 class Faults:
     def __init__(self):
         self.stamps = []                                   # boxes, in parts of the page
@@ -99,7 +103,8 @@ class Faults:
         keep = []
         for u in page.units:
             b = _box(u)
-            if any(_within(s, b) > 0.7 or _within(b, s) > 0.7 for s in stamps):
+            # a large sign behind the stamp is no stamp: it went with it (2026-12-27)
+            if any(_within(b, s) > 0.7 or _within(s, b) > 0.7 and _size(b) < 4 * _size(s) for s in stamps):
                 self._note(page, "stamp", " ".join(u.text.split()), log)
             else:
                 keep.append(u)

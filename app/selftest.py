@@ -1125,7 +1125,7 @@ def test_exchange():
     chk("sounds by the dictionary stay as drawn, words do not", all(_mo.is_drawn(t) for t in ("ぱちっ", "ごしごし．．．", "すー"))
         and not any(_mo.is_drawn(t) for t in ("だめ", "もう", "どうしたの", "誰", "ちょっと")))
     chk("words that are said are no sounds", not any(_mo.is_drawn(t) for t in "まさか ……まさか もちろん なるほど やはり いきなり だんだん さすが え？".split())
-        and all(_mo.is_drawn(t) for t in "ごしごし ばたん ぎゅっ ふわふわ そっと ごろり ゴシゴシ え".split()) and _mo.is_said("まさか") and not _mo.is_said("ばたん"))
+        and all(_mo.is_drawn(t) for t in "ごしごし ばたん ぎゅっ ふわふわ そっと ごろり ゴシゴシ え ざわ．．． ふわ じわ".split()) and _mo.is_said("まさか") and not _mo.is_said("ばたん"))
     from mtengine import merge as _mg
     from mtengine.types import TextLine as _TL
     def _u(text, x1, y1, x2, y2, *lines):

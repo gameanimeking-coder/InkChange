@@ -196,6 +196,28 @@ def _long(crops, texts, confs, baberu):
             texts[i], confs[i] = "".join(t.strip() for t, _c in said), least
 
 
+def _block(image, lines, texts, confs, baberu):
+    """Many columns at once are too much for the reader: eight of handwriting came out as nonsense, another nonsense the
+    second time, and the whole afterword stayed Japanese as "invented" (2026-12-27). What it is not sure of is read column by column"""
+    for i, own in enumerate(lines):
+        if confs[i] >= 0.8 or len(own) < 4 or len(texts[i].strip()) < 25:
+            continue
+        own = sorted((ln for ln in own if ln.aabb[3] > 1.3 * ln.aabb[2]), key=lambda ln: -(ln.aabb[0] + ln.aabb[2] / 2))
+        if len(own) < 4:                             # not written downwards
+            continue
+        cut = []
+        for ln in own:
+            x, y, w, h = ln.aabb
+            way = getattr(ln, "crop_direction", None)
+            cut.append(Image.fromarray(ln.crop(image, "h", h)))
+            ln.crop_direction = way                  # joining the lines asks for it later
+        said, sure = baberu.read_batch(cut, with_confidence=True)
+        size = np.array([max(1, len(t.strip())) for t in said], float)
+        mean = float(np.dot(sure, size) / size.sum())
+        if mean > confs[i] and all(t.strip() for t in said):
+            texts[i], confs[i] = "".join(t.strip() for t in said), mean
+
+
 # What the reader says when it sees no Japanese at all (invented writing on a map, an
 # English subtitle, a bookcase): polite filler, never quite sure of it.
 _FILLER = re.compile("それでも、?$|それでも(?:ない|いい)でしょうか|それはそういうこと|^そういうことで|このようになってしま")
@@ -217,14 +239,27 @@ def _invented(crops, texts, confs, baberu):
     ask = [i for i, conf in enumerate(confs) if conf < 0.8 and not out[i] and _WORD.search(texts[i])]
     if ask:
         import cv2
-        views = []
-        for i in ask:
-            c = np.asarray(crops[i])[..., :3]
-            p = max(3, int(0.12 * min(c.shape[:2])))
-            views.append(Image.fromarray(cv2.copyMakeBorder(c, p, p, p, p, cv2.BORDER_REPLICATE)))
-        for i, again in zip(ask, baberu.read_batch(views)):
-            a, b = ("".join(_WORD.findall(t)) for t in (texts[i], again))
-            out[i] = int(a != b and (len(a) < 3 or _likeness(a, b) < 0.5))
+
+        def other(some, wide):
+            """Those of some that read otherwise with a little more paper round them"""
+            views = []
+            for i in some:
+                c = np.asarray(crops[i])[..., :3]
+                p = max(3, int(wide * min(c.shape[:2])))
+                views.append(Image.fromarray(cv2.copyMakeBorder(c, p, p, p, p, cv2.BORDER_REPLICATE)))
+            off = []
+            for i, again in zip(some, baberu.read_batch(views) if views else ()):
+                a, b = ("".join(_WORD.findall(t)) for t in (texts[i], again))
+                if a != b and (len(a) < 3 or _likeness(a, b) < 0.5):
+                    off.append(i)
+            return off
+        bad = other(ask, 0.12)
+        # a long text gets a third look: a large slanted sign was read well, once otherwise, and stayed Japanese
+        # (d 119). Scribbles say something new each time
+        long = [i for i in bad if len(_WORD.findall(texts[i])) >= 6]
+        still = other(long, 0.05)
+        for i in bad:
+            out[i] = int(i not in long or i in still)
     return out
 
 
@@ -270,6 +305,7 @@ class Reader:
         texts, confs = (list(v) for v in self.baberu.read_batch(crops, with_confidence=True))
         _banners(crops, texts, confs, self.baberu)
         _long([_column(image, u[0].aabb) if len(u[1]) == 1 else None for u in units], texts, confs, self.baberu)
+        _block(image, [[lines[i] for i in ids] for _o, ids, _d in units], texts, confs, self.baberu)
         invented = _invented(crops, texts, confs, self.baberu)
 
         # 5: colours per line, confidence per unit

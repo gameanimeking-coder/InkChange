@@ -55,7 +55,9 @@ class Finder:
             page = z.submit(eye.Page, rgb)
             found = mt_bubbles.detect(rgb)
             page = page.result()
-            return found, page, texts.find(rgb, found, drawn.result(), page.letters(rgb.shape))
+            sees = page.letters(rgb.shape)
+            found = texts.only_bubbles(found, ours._gray(rgb), sees)
+            return found, page, texts.find(rgb, found, drawn.result(), sees)
 
     def _look_ahead(self):
         """While QIC judges this page, the next one is made ready for it"""

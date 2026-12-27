@@ -589,7 +589,38 @@ class _Look:
         # long straight thin lines: letters may hang on them. Black ones only: turned about it cuts the paper to pieces
         self.ruled = piles._frame(page) if not light else np.zeros(page.shape, bool)
         on = np.bincount(self.lab[self.ruled], minlength=n) / np.maximum(1, self.st[:, 4])
+        self.pattern = _repeats(self.st)
         self.framed = (on > 0.2) & (np.maximum(self.st[:, 2], self.st[:, 3]) > 0.08 * self.high)      # longer than a stroke of a drawn sound
+
+
+def _repeats(st, twins=6):
+    """A pattern repeats, letters do not: dots, the holes of a net or the gaps of hatching have things of the same size and
+    fullness all round them. Sorted in with the letters on it they broke its columns (2026-12-27) -> True for each such thing"""
+    out = np.zeros(len(st), bool)
+    w, h, area = st[:, 2].astype(np.float32), st[:, 3].astype(np.float32), st[:, 4].astype(np.float32)
+    some = np.flatnonzero((area >= SPECK) & (np.maximum(w, h) < 60))
+    some = some[some > 0]
+    if len(some) < 3 * twins:
+        return out
+    x, y = st[some, 0] + w[some] / 2, st[some, 1] + h[some] / 2
+    look = np.c_[w[some], h[some], area[some]]
+    cell = 48                                        # looked up by neighbourhood, not everyone with everyone
+    where = {}
+    for i, (a, b) in enumerate(zip((x // cell).astype(int), (y // cell).astype(int))):
+        where.setdefault((a, b), []).append(i)
+    for (a, b), own in where.items():
+        near = np.array([i for u in (-1, 0, 1) for v in (-1, 0, 1) for i in where.get((a + u, b + v), ())])
+        if len(near) < twins:
+            continue
+        own = np.array(own)
+        p, q = look[own][:, None], look[near][None]
+        alike = (np.abs(p[..., 0] - q[..., 0]) <= 1 + 0.08 * p[..., 0]) & (np.abs(p[..., 1] - q[..., 1]) <= 1 + 0.08 * p[..., 1]) & (np.abs(p[..., 2] - q[..., 2]) <= 3 + 0.15 * p[..., 2])
+        dx, dy = x[near][None] - x[own][:, None], y[near][None] - y[own][:, None]
+        reach = np.maximum(24, 4 * np.maximum(p[..., 0], p[..., 1]))
+        alike &= (np.abs(dx) < reach) & (np.abs(dy) < reach) & (np.abs(dx) + np.abs(dy) > 0)
+        side = np.maximum(p[..., 0], p[..., 1]) * 0.6                           # on more than one line: …… has twins too, all in its column
+        out[some[own]] = (alike.sum(1) >= twins) & ((alike & (np.abs(dx) > side)).sum(1) >= 2) & ((alike & (np.abs(dy) > side)).sum(1) >= 2)
+    return out
 
 
 def _things_at(look, spot, box):
@@ -601,7 +632,7 @@ def _things_at(look, spot, box):
     out, parts = np.zeros(lab.shape, np.int32), {}
     for i in np.flatnonzero(here):
         x, y, w, h, area = (int(v) for v in look.st[i])
-        if not i or area < SPECK:
+        if not i or area < SPECK or look.pattern[i]:
             continue
         if look.fits[i] and not look.framed[i] and look.share[i] >= 0.3 and x >= x1 and y >= y1 and x + w <= x2 and y + h <= y2:
             if max(w, h) > 60 and area < 0.35 * w * h + 12 * max(w, h) and _line(look.lab[y:y + h, x:x + w] == i):
@@ -639,7 +670,7 @@ def _things_at(look, spot, box):
     return out, parts
 
 
-def _of_one_hand(lab, parts, gentle=False):
+def _of_one_hand(lab, parts, gentle=False, light=False):
     """Letters beside each other are about as thick and as large; a blot or a line of the drawing is not.
     gentle: only the ground goes (again())"""
     if not parts:
@@ -658,6 +689,13 @@ def _of_one_hand(lab, parts, gentle=False):
     keep = {}
     # small print falls into crumbs, and beside crumbs a letter is large (a 28): what is usual in the whole spot counts too
     usual = float(np.percentile(size[seen >= 0.65], 75)) if (seen >= 0.65).any() else 0.0
+    # and by their ink, not by their number: beside the dots of a pattern a large 開 was too large, and half of it stayed (d 082)
+    much = np.bincount(lab.ravel(), minlength=max(ids) + 1)[ids].astype(float) * (seen >= 0.65)
+    main_size = main_thick = 0.0
+    if much.sum():
+        order = np.argsort(size)
+        m = order[np.searchsorted(np.cumsum(much[order]), 0.5 * much.sum())]
+        main_size, main_thick = float(size[m]), float(own[m])
     for i, k in enumerate(ids):
         gap = np.maximum(np.maximum(b[:, 0], b[i, 0]) - np.minimum(b[:, 2], b[i, 2]), np.maximum(b[:, 1], b[i, 1]) - np.minimum(b[:, 3], b[i, 3]))
         near = (gap < 1.5 * np.maximum(size, size[i])) & (seen >= 0.65)
@@ -665,6 +703,9 @@ def _of_one_hand(lab, parts, gentle=False):
         if near.sum() >= 2:
             near &= size >= 0.5 * np.percentile(size[near], 80)
             t, s = float(np.median(own[near])), max(float(np.median(size[near])), usual)
+            if not light and near.sum() >= 5 and s < 0.3 * main_size and size[i] < 1.6 * main_size and own[i] < 1.6 * main_thick:
+                keep[k] = parts[k]                   # only the dots of a pattern round it, and it is like most of the ink here
+                continue
             if own[i] > 2.2 * t + 1 or size[i] > 2.6 * s or seen[i] < 0.65 and own[i] < 0.45 * t:
                 continue
             thin = min(b[i, 2] - b[i, 0], b[i, 3] - b[i, 1])
@@ -798,14 +839,105 @@ def _no_ground(sees, lab, parts):
     return out
 
 
+def _inside_the_rim(best, tried, x0, y0):
+    """The rims of outlined letters hang together to one large thing, and that covers more than the letters in it: three
+    columns were one letter of 209 points (2026-12-27). Where another way of looking shows letters of one size in the
+    holes of such a thing, those are the lines. The rim goes with them when they are erased"""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(best[1].astype(np.uint8), connectivity=8)
+    lines, ink, covers = best[2], best[1], best[4]
+    for k in range(1, n):
+        x, y, w, h, area = (int(v) for v in st[k])
+        if max(w, h) < 45 or not any(q.em > 0.7 * max(w, h) or q.em > 45 for q in lines if _cover(q.box, (x + x0, y + y0, x + w + x0, y + h + y0)) > 0.5):
+            continue
+        m = np.pad((lab[y:y + h, x:x + w] == k).astype(np.uint8), 1)
+        full = np.zeros_like(m)
+        cv2.drawContours(full, cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], -1, 1, -1)
+        hole = (full[1:-1, 1:-1] > 0) & (m[1:-1, 1:-1] == 0)
+        held = None
+        for t in tried:
+            if t is best:
+                continue
+            z = t[1][y:y + h, x:x + w]
+            c, own, s, _ = cv2.connectedComponentsWithStats(z.astype(np.uint8), connectivity=8)
+            into = np.bincount(own[hole], minlength=c) / np.maximum(1, s[:, 4])
+            good = [i for i in range(1, c) if into[i] > 0.85 and s[i][4] >= 2 * SPECK]
+            side = np.array([max(s[i][2], s[i][3]) for i in good], float)
+            if len(good) < 3 or np.percentile(side, 75) < 8 or max(w, h) < 1.8 * np.percentile(side, 75):
+                continue
+            z = np.isin(own, good)
+            seen = float(z.sum())
+            if held is None or seen > held[0]:
+                held = (seen, z, [(int(s[i][0]), int(s[i][1]), int(s[i][0] + s[i][2]), int(s[i][1] + s[i][3])) for i in good], t)
+        if held is None or held[0] < 0.12 * hole.sum():
+            continue
+        new = lines_of(held[1], held[2], x + x0, y + y0, "free", True)
+        if not any(not q.aid for q in new):
+            continue
+        lines = [q for q in lines if _cover(q.box, (x + x0, y + y0, x + w + x0, y + h + y0)) < 0.6] + new
+        ink = ink.copy()
+        ink[y:y + h, x:x + w] |= held[1]
+        covers = covers.copy()
+        covers[y:y + h, x:x + w] |= full[1:-1, 1:-1]
+    return best if lines is best[2] else (best[0], ink, lines, best[3], covers, best[5])
+
+
+def _place_by_place(best, tried, warm, see, x0, y0):
+    """A large spot may hold two texts, black on paper and white in the dark. One way of looking won for all of it, and
+    the other text was lost with it (2026-12-27). Where another way sees more, and nothing of the winner's worth
+    keeping stands, that place is given to it"""
+    lines, ink, covers = best[2], best[1], best[4]
+    for t in sorted((t for t in tried if t is not best), key=lambda t: -t[0]):
+        n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(t[4], np.ones((5, 5), np.uint8)), connectivity=8)
+        for k in range(1, n):
+            x, y, w, h = (int(v) for v in st[k][:4])
+            at, here = np.s_[y:y + h, x:x + w], lab[y:y + h, x:x + w] == k
+            box = (x + x0, y + y0, x + w + x0, y + h + y0)
+            mine = [q for q in t[2] if _cover(q.box, box) > 0.9 and here[min(h - 1, max(0, (q.box[1] + q.box[3]) // 2 - y - y0)), min(w - 1, max(0, (q.box[0] + q.box[2]) // 2 - x - x0))]]
+            main = [q for q in mine if not q.aid]
+            theirs = [q for q in lines if _cover(q.box, box) > 0.5]
+            if not main or all(q.aid for q in theirs) or any(not q.aid and _cover(q.box, box) <= 0.5 and _cover(box, q.box) > 0.1 for q in lines):
+                continue
+            w_, a = warm[at] * here, float((warm[at] * here).sum())
+            if a < 1:
+                continue
+
+            def worth(which, points):
+                which = [q for q in which if not q.aid]
+                if not which:
+                    return -99.0, 0.0
+                z = np.zeros((h, w), bool)
+                for q in which:
+                    z[max(0, q.box[1] - y - y0):max(0, q.box[3] - y - y0), max(0, q.box[0] - x - x0):max(0, q.box[2] - x - x0)] = True
+                size = np.array([(q.box[2] - q.box[0]) * (q.box[3] - q.box[1]) for q in which], float)
+                p = points[at] & here & z
+                share = float(w_[z].sum() / a)
+                return float(np.clip([q["score"] for q in which], -8, 8) @ size / size.sum()) + 10 * share + 5 * float(see[at][p].mean() if p.any() else -9), share
+            (u, us), (v, vs) = worth(main, t[1]), worth(theirs, ink)
+            if u <= v or us < 1.2 * vs:                  # better, and it explains more of what is seen there
+                continue
+            # what plainly is writing goes only for something that stands there too and is as good (a line of eleven letters was lost)
+            if any(not q.aid and q["score"] > GOOD and not any(_cover(q.box, o.box) > 0.6 and o["score"] >= q["score"] for o in main) for q in theirs):
+                continue
+            lines = [q for q in lines if not any(q is o for o in theirs)] + mine
+            ink, covers = ink.copy(), covers.copy()
+            ink[at] = np.where(here, t[1][at], ink[at])
+            covers[at] = np.where(here, t[4][at], covers[at])
+    return best if lines is best[2] else (best[0], ink, lines, best[3], covers, best[5])
+
+
+def _cover(a, b):
+    """How much of box a lies in box b"""
+    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1])) / max(1, (a[2] - a[0]) * (a[3] - a[1]))
+
+
 def _outside(gray, looks, sees, taken, judged):
     """Spot by spot where the eyes see writing: every way of looking, the best one counts.
     -> [(x, y, ink cut out, its lines, white on black?)]"""
     free = cv2.dilate(taken, np.ones((7, 7), np.uint8)) == 0
     h, w = taken.shape
     near = cv2.dilate(((sees > HOT) & free).astype(np.uint8), np.ones((9, 9), np.uint8))
-    if len(looks) > 4:                               # a stamp in colour hangs together, though the eyes see only a part of it
-        n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate((looks[4][0] < 130).astype(np.uint8), np.ones((5, 21), np.uint8)), connectivity=8)
+    if len(looks) > 5:                               # a stamp in colour hangs together, though the eyes see only a part of it
+        n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate((looks[5][0] < 130).astype(np.uint8), np.ones((5, 21), np.uint8)), connectivity=8)
         touched = np.unique(lab[near > 0])
         near[np.isin(lab, [k for k in touched if k and max(st[k][2], st[k][3]) < LARGEST * h])] = 1
     near[~free] = 0
@@ -813,7 +945,7 @@ def _outside(gray, looks, sees, taken, judged):
     peak = np.full(n, -99.0, np.float32)
     np.maximum.at(peak, lab.ravel(), sees.ravel())
     looks = [_Look(p, light, near > 0) for p, light in looks]
-    for look in looks[4:]:
+    for look in looks[5:]:
         look.colour = True                           # set apart by its colour already: no need to see all of it as writing
     out = []
     for k in range(1, n):
@@ -831,7 +963,7 @@ def _outside(gray, looks, sees, taken, judged):
                 own, parts = _things_at(look, left, (x1, y1, x2, y2))
                 if not look.colour:
                     parts = _warm(sees[y1:y2, x1:x2], own, parts)
-                parts = _same_ground(gray[y1:y2, x1:x2], own, _of_one_hand(own, _no_ground(sees[y1:y2, x1:x2], own, parts)))
+                parts = _same_ground(gray[y1:y2, x1:x2], own, _of_one_hand(own, _no_ground(sees[y1:y2, x1:x2], own, parts), light=look.light))
                 if not parts:
                     continue
                 ink = np.isin(own, list(parts))
@@ -856,6 +988,9 @@ def _outside(gray, looks, sees, taken, judged):
             best = max((t for t in tried if t[5] >= 0.2 * most), key=lambda t: t[0], default=None)
             if best is None:
                 break
+            best = _place_by_place(best, [t for t in tried if t[5] >= 0.2 * most], warm * left, sees[y1:y2, x1:x2], x1, y1)
+            best = _inside_the_rim(best, tried, x1, y1)
+            judged([q for q in best[2] if q.get("score") is None], best[1], x1, y1)
             out.append((x1, y1, *best[1:4]))
             sorted_ += [q for q in best[2] if not q.aid]
             left &= cv2.dilate(best[4] | best[1].astype(np.uint8), np.ones((9, 9), np.uint8)) == 0
@@ -872,7 +1007,45 @@ def _pages(gray):
     g = gray.astype(np.int16)
     white = np.clip(130 + (200 - g) * 4, 0, 255).astype(np.uint8)
     black = np.clip(130 + (g - 80) * 4, 0, 255).astype(np.uint8)
-    return ((gray, False), (white, True), (255 - gray, True), (black, False))
+    # thin grey strokes on grey paper: darker than the paper right round them, whatever that is. By one limit for all they
+    # fell to crumbs, and a whole clear sentence stayed Japanese (d 158)
+    # (closed, not only widened: else a dark halo stood round white letters in the black)
+    paper = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))).astype(np.int16)
+    soft = np.minimum(gray, np.clip(130 + (g - paper + 55) * 4, 0, 255).astype(np.uint8))       # and all that is dark anyhow: thick strokes
+    return ((gray, False), (white, True), (255 - gray, True), (black, False), (soft, False))
+
+
+DRAWN = 0.03                                         # so much of a room may be drawing. 54 bubbles: at most 0.009 (2026-12-27)
+
+
+def only_bubbles(found, gray, sees):
+    """In a bubble stands nothing but writing. A panel with a text on white, a sheet of paper or an eye was taken for one too:
+    then white letters in a black bubble inside it were not looked for, and half of the speed lines round a sound were erased.
+    What the eyes do not see as writing is drawing -> found without the rooms that hold more than a little of it"""
+    import mt_bubbles
+    gone = []
+    for i, q in enumerate((found or {}).get("bubbles", ())):
+        m, x, y = np.asarray(q[0]) > 0, int(q[1]), int(q[2])
+        g, see = gray[y:y + m.shape[0], x:x + m.shape[1]], sees[y:y + m.shape[0], x:x + m.shape[1]]
+        if g.shape != m.shape or not m.any():
+            continue
+        deep = cv2.erode(np.pad(m, 1).astype(np.uint8), np.ones((7, 7), np.uint8))[1:-1, 1:-1] > 0
+        ink = (g < 100 if np.median(g[m]) > 128 else g > 155) & deep
+        cold = ink & (cv2.dilate((see > HOT).astype(np.uint8), np.ones((9, 9), np.uint8)) == 0)
+        if cold.sum() > DRAWN * m.sum() and not _drawn_out(cold):
+            gone.append(i)
+    return mt_bubbles.without(found, gone)
+
+
+def _drawn_out(cold):
+    """わーーッ, ピューー: in a long narrow bubble stands one long stroke or two, along it. The eyes see no writing in that"""
+    h, w = cold.shape
+    if max(h, w) < 2.2 * min(h, w):
+        return False
+    n, _lab, st, _ = cv2.connectedComponentsWithStats(cold.astype(np.uint8), connectivity=8)
+    large = [q for q in st[1:] if q[4] > 0.1 * cold.sum()]
+    long, thick = (lambda q: q[3], lambda q: q[2]) if h > w else (lambda q: q[2], lambda q: q[3])
+    return 0 < len(large) <= 2 and all(long(q) > 4 * thick(q) for q in large)
 
 
 def find(rgb, found=None, drawn=None, sees=None):
@@ -931,6 +1104,8 @@ def find(rgb, found=None, drawn=None, sees=None):
         return judged(new, None)
     mask_, sections = None, None
     for x1, y1, ink, new, light in _outside(gray, looks, sees, taken, weighed):
+        if not ink.any() or not new:                 # all of it was given back in the end
+            continue
         group += 1
         y2, x2 = y1 + ink.shape[0], x1 + ink.shape[1]
         if not light:                                # a bubble nobody found, reborn from the text in it

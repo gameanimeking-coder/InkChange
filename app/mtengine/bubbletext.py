@@ -251,7 +251,8 @@ def without_logos(image, regions, det, log=lambda s: None):
     kept = []
     for r, b in zip(regions, boxes):
         # its own subtitle: over, in or right under it, not a sentence elsewhere on the page
-        if any(b[0] < q[2] and b[2] > q[0] and b[1] < q[3] + 0.6 * size and b[3] > q[1] - 0.6 * size for q, size in logos):
+        # and as short as one: an afterword of 80 letters under its heading stayed Japanese (2026-12-27)
+        if len("".join((r.text or "").split())) <= 40 and any(b[0] < q[2] and b[2] > q[0] and b[1] < q[3] + 0.6 * size and b[3] > q[1] - 0.6 * size for q, size in logos):
             log("left as drawn (the title): %s" % r.text)
         else:
             kept.append(r)

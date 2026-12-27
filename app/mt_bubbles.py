@@ -342,11 +342,17 @@ def heard(det, boxes):
     for i, q in enumerate(det["bubbles"]):
         if det["silent"][i] and not any(_cover(b, (q[0], q[1], q[2])) > 0.3 for b in boxes):
             out.append(i)
+    return without(det, out)
+
+
+def without(det, out):
+    """The same without the bubbles whose numbers are in out"""
     if not out:
         return det
     keep = [i for i in range(len(det["bubbles"])) if i not in out]
     new = {n: i for i, n in enumerate(keep)}
-    res = dict(det, bubbles=[det["bubbles"][i] for i in keep], exact=[det["exact"][i] for i in keep], silent=[det["silent"][i] for i in keep],
+    res = dict(det, bubbles=[det["bubbles"][i] for i in keep], exact=[det["exact"][i] for i in keep],
+               silent=[det["silent"][i] for i in keep] if det.get("silent") else [],
                units=[tuple(u[:4]) + (new[u[4]],) + tuple(u[5:]) for u in det["units"] if u[4] in new])
     return res
 

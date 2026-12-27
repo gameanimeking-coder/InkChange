@@ -53,7 +53,7 @@ def is_sound(text):
 
 
 # adverbs people say that are built like a sound: doubled, or ending in っ, ん, り, っと
-_TALK = re.compile("もう|まだ|また|まあ|まぁ|どう|そう|こう|ほら|"
+_TALK = re.compile("もう|まだ|また|やや|つい|まず|よく|ごく|なお|わざ|まあ|まぁ|どう|そう|こう|ほら|"
                    "だんだん|いよいよ|わざわざ|なかなか|まだまだ|そろそろ|ますます|たまたま|いろいろ|ときどき|もともと|いちいち|せいぜい|とうとう|つくづく|まあまあ|まずまず|"
                    "そこそこ|ほどほど|おのおの|さんざん|ぜんぜん|それぞれ|くれぐれ|おいおい|なくなく|やれやれ|ちかぢか|たびたび|べつべつ|はやばや|よくよく|"
                    "もちろん|たぶん|ずいぶん|いちばん|じゅうぶん|とつぜん|やはり|やっぱり|あまり|あんまり|かなり|つまり|いきなり|ゆっくり|はっきり|しっかり|すっかり|てっきり|"
@@ -75,7 +75,12 @@ def is_drawn(text):
     if is_moan(t) or _WORDS.fullmatch(t):
         return False
     kinds = _kinds(t)
-    return bool(kinds) and kinds[0] in ("副詞", "記号") and all(k in ("副詞", "記号", "補助記号") for k in kinds) and bool(_BUILT.fullmatch(t))
+    return bool(kinds) and kinds[0] in ("副詞", "記号") and all(k in ("副詞", "記号", "補助記号") for k in kinds) and _built(t)
+
+
+def _built(t):
+    """Built like a sound, or half of a doubled one: ざわ．．． became MURMUR in 2.0.1, because only ざわざわ counted"""
+    return bool(_BUILT.fullmatch(t)) or len(t) == 2 and _kinds(t + t) == ["副詞"]
 
 
 def _kinds(t):
@@ -89,7 +94,7 @@ def _kinds(t):
 def is_said(text):
     """まさか, もちろん: a word by itself that people say, never a sound, however large it is written"""
     t = bare(text)
-    return len(t) > 1 and (bool(_TALK.fullmatch(t)) or _kinds(t) == ["副詞"] and not _BUILT.fullmatch(t))
+    return len(t) > 1 and (bool(_TALK.fullmatch(t)) or _kinds(t) == ["副詞"] and not _built(t))
 
 
 _FIRST = {"あ": "AH", "ぁ": "AH", "お": "OH", "ぉ": "OH", "は": "HAH", "ひ": "HII", "ふ": "MMH", "へ": "HEH",
