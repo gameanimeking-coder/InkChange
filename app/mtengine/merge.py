@@ -45,15 +45,68 @@ _CLOSERS = frozenset(_BRACKETS.values())
 
 def _unit_groups(units):
     """Linked components in first-seen order, split at unusual gaps."""
-    components = group.linked(
-        units, range(len(units)),
-        aspect_tol=1.3, size_tol=2, char_gap=1.0, char_gap2=3.0,
-    )
-    for component in components:
+    rule = dict(aspect_tol=1.3, size_tol=2, char_gap=1.0, char_gap2=3.0)
+    every = range(len(units))
+    beside = [(i, j) for i in every for j in every if i < j and _beside(units[i], units[j])]
+    pairs = beside + [(i, j) for i in every for j in every if i < j and group.can_join(units[i], units[j], **rule)]
+    for component in group.groups(list(every), pairs):
+        parts = []
         for ids in group.split(units, sorted(component)):
             # The grouping functions return sets. Restore input order for
             # direction ties and for lines with equal reading coordinates.
+            parts.append(set(ids))
+        # what stands side by side like two columns of one text stays together, wherever the gaps were cut
+        for ids in group.groups(sorted(component), [(a, b) for p in parts for a in p for b in p if a < b]
+                                + [(a, b) for a, b in beside if a in component]):
             yield sorted(ids)
+
+
+def once(units, log=lambda s: None):
+    """No text twice: a piece that stands inside another and says a part of it (鐘が鳴る in そして鐘が鳴る) would be
+    lettered a second time beside it"""
+    said = ["".join(c for c in (u.text or "") if c.isalnum()) for u in units]
+    gone = set()
+    for i, a in enumerate(units):
+        for j, b in enumerate(units):
+            if i == j or j in gone or not said[i] or said[i] not in said[j] or (said[i] == said[j] and (a.prob, -i) > (b.prob, -j)):
+                continue
+            (x1, y1, x2, y2), (u1, v1, u2, v2) = a.xyxy, b.xyxy
+            both = max(0, min(x2, u2) - max(x1, u1)) * max(0, min(y2, v2) - max(y1, v1))
+            if both > 0.6 * max(1, (x2 - x1) * (y2 - y1)):
+                gone.add(i)
+                log("found twice: %s, a part of %s" % (a.text, b.text))
+                break
+    return [u for i, u in enumerate(units) if i not in gone]
+
+
+def _letter(unit):
+    """How large its letters are. A block of several columns is not one letter as wide as the block: は、はは was too
+    small to belong to the two columns beside it, and stayed a speech of its own (2026-12-27)"""
+    lines = getattr(unit, "members", None) or [unit]
+    size = max(m.font_size for m in lines)
+    text = "".join((unit.text or "").split())
+    n = len(text) - text.count("．") * 2 / 3
+    return min(size if len(lines) == 1 else 9e9, (min(unit.area, sum(m.area for m in lines) * 1.15) / n) ** 0.5) if n > 2 else size
+
+
+def _down(unit):
+    """Written downwards? By its shape: the lines forget their direction while they are read"""
+    return all(m.aabb[3] > 1.2 * m.aabb[2] for m in (getattr(unit, "members", None) or [unit]) if m.area > 0.3 * unit.area)
+
+
+def _beside(a, b):
+    """Two pieces of one text written downwards: letters alike, a column's gap between them, beginning at the same height.
+    魔力 and 全開 are too short for the general rule to see columns in them. Or one column with a space in it"""
+    if not (_down(a) and _down(b)):
+        return False
+    s, t = _letter(a), _letter(b)
+    (x1, y1, x2, y2), (u1, v1, u2, v2) = a.xyxy, b.xyxy
+    small = min(s, t)
+    if max(s, t) > 1.7 * small:
+        return False
+    if min(x2, u2) - max(x1, u1) > 0.7 * small and max(y1, v1) - min(y2, v2) > -0.3 * small:      # one under the other
+        return max(x2 - x1, u2 - u1) < 1.5 * small and max(s, t) < 1.25 * small and max(y1, v1) - min(y2, v2) < 0.95 * small
+    return a.gap_to(b) < 0.75 * small and abs(y1 - v1) < 1.25 * small and min(y2, v2) - max(y1, v1) > 1.2 * small
 
 
 def _main_colors(units, ids):

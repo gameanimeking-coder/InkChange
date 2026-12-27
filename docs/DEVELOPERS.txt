@@ -56,7 +56,7 @@ app\                        OUR CODE - edit here
     panels.py                 the page's panels
     translate.py              custom_openai / gemini / builtin
     builtin.py                the built-in AI (llama.cpp, runtime\llama)
-    mask.py  inpaint.py       what to erase; manga LaMa
+    mask.py  inpaint.py       what to erase; manga LaMa (onnxfile.py puts a fault in the borrowed file right while loading)
     outline.py                finds the outline of letters drawn on the artwork
     digits.py                 puts back zeros the reader drops from a squeezed 1000
     SPEC_*.md                 how each stage behaves, constants included

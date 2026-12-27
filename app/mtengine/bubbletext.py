@@ -185,9 +185,9 @@ def complete(image, units, added, raw_mask, reader, log=lambda s: None, whole=No
         if mt_moans.is_drawn(u.text) or re.fullmatch(r"[A-Za-zＡ-Ｚａ-ｚ0-9０-９]", t):
             return True
         large = usual and u.font_size > 1.6 * usual
-        if large and len(t) <= 3 and re.fullmatch(r"[ぁ-ゖァ-ヺー]+", t) and (behind(box, over, "person") or behind(box, over, "scenery")):
+        if large and len(t) <= 3 and not mt_moans.is_said(u.text) and re.fullmatch(r"[ぁ-ゖァ-ヺー]+", t) and (behind(box, over, "person") or behind(box, over, "scenery")):
             return True
-        return mt_moans.is_moan(u.text) and bool(large or behind(box, over, "person"))
+        return mt_moans.is_moan(u.text) and not re.search("[？?]", u.text) and bool(large or behind(box, over, "person"))
     for u in units:
         box, new = _box(u), all(id(m) in added for m in u.members)
         inside = mt_bubbles.bubble_of(box, det) is not None
@@ -198,6 +198,10 @@ def complete(image, units, added, raw_mask, reader, log=lambda s: None, whole=No
             sounds.note(drawn, u)
             if aside is not None:
                 aside.append((u, drawn[-1] if len(drawn) > had else None))
+            continue
+        if u.prob < 0.85 and all(getattr(m, "_mt_again", False) for m in u.members):
+            log("left as drawn (found in the second round, not surely read): %s" % u.text)
+            sounds.note(drawn, u)
             continue
         if getattr(u, "invented", 0) > (1 if inside else 0):
             log("left as drawn (no text the reader knows): %s" % u.text)

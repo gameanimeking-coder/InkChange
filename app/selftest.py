@@ -819,6 +819,12 @@ def test_windows():
         hole[y:y + h, x:x + w] = 255
     ai = Grey()
     said = []
+    from mtengine import onnxfile                     # the fault in the borrowed LaMa file is put right, only where it is one
+    if os.path.isfile(inpaint.model_path()):
+        was = np.fromfile(inpaint.model_path(), np.uint8)
+        now, odd = (np.frombuffer(onnxfile.straight(inpaint.model_path(), w), np.uint8) for w in (512, 504))
+        chk("LaMa's fault is put right in all 72 places", int((was != now).sum()) == 72, str(int((was != now).sum())))
+        chk("an odd width keeps the file as it is", np.array_equal(was, odd))
     ai.fill(page, hole, 1024, log=said.append)       # our own eraser goes first, and says so in words the timer knows
     chk("our own eraser says that it erases", said and said[0].startswith("Inpainting by our own lines"), str(said))
     ai.seen.clear()
@@ -1118,6 +1124,21 @@ def test_exchange():
     import mt_moans as _mo
     chk("sounds by the dictionary stay as drawn, words do not", all(_mo.is_drawn(t) for t in ("ぱちっ", "ごしごし．．．", "すー"))
         and not any(_mo.is_drawn(t) for t in ("だめ", "もう", "どうしたの", "誰", "ちょっと")))
+    chk("words that are said are no sounds", not any(_mo.is_drawn(t) for t in "まさか ……まさか もちろん なるほど やはり いきなり だんだん さすが え？".split())
+        and all(_mo.is_drawn(t) for t in "ごしごし ばたん ぎゅっ ふわふわ そっと ごろり ゴシゴシ え".split()) and _mo.is_said("まさか") and not _mo.is_said("ばたん"))
+    from mtengine import merge as _mg
+    from mtengine.types import TextLine as _TL
+    def _u(text, x1, y1, x2, y2, *lines):
+        q = _TL(np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]]), text, 1.0)
+        q.members = [_u("", *b) for b in lines] or [q]
+        return q
+    _said = lambda *u: [r.text for r in _mg.merge_units(list(u))]
+    chk("two columns of two letters are one text", _said(_u("魔力", 534, 1126, 568, 1189), _u("全開", 498, 1127, 531, 1189)) == ["魔力全開"])
+    chk("...and one beside a block of columns", _said(_u("そんな馬鹿なことがあるか", 1062, 174, 1132, 349, (1062, 174, 1096, 349), (1098, 176, 1132, 349)),
+        _u("は、はは", 1140, 177, 1166, 289)) == ["は、ははそんな馬鹿なことがあるか"])
+    chk("...and one column with a space in it, from its top", _said(_u("地下３階", 528, 1716, 555, 1814), _u("大図書館", 527, 1597, 554, 1695)) == ["大図書館地下３階"])
+    chk("...but not what stands apart", len(_said(_u("魔力", 534, 1126, 568, 1189), _u("全開", 430, 1127, 463, 1189))) == 2)
+    chk("what is found twice is said once", [u.text for u in _mg.once([_u("鐘が鳴る", 440, 1650, 480, 1790), _u("そして鐘が鳴る", 438, 1640, 520, 1795)])] == ["そして鐘が鳴る"])
     from mtengine import ours as _ours
     _keep, _ours.Panels = _ours.Panels, type("Two", (), {"find": lambda self, im, *a, **k: [(60, 60, 1010, 430), (60, 500, 1010, 1040)]})
     try:

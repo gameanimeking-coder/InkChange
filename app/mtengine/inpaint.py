@@ -26,7 +26,9 @@ STEP = 8                  # the network needs sides divisible by this
 
 
 def model_path():
-    return model("inpainting", "lama-manga-dynamic.onnx")
+    """LaMa trained further by us (parity/paint/train.py, 2026-12-27) where it is there, else as it was borrowed"""
+    ours = model("inpainting", "lama-ink.onnx")
+    return ours if os.path.isfile(ours) and os.environ.get("MT_LAMA") != "borrowed" else model("inpainting", "lama-manga-dynamic.onnx")
 
 
 WINDOWS = (512, 768, 1024)
@@ -86,7 +88,8 @@ class Inpainter:
         if s is None:
             if len(self._sessions) >= 2:
                 self._sessions.pop(next(iter(self._sessions)))
-            s = mt_vulkan.session(model_path(), "inpainting (manga LaMa) %dx%d" % (w, h),
+            from . import onnxfile
+            s = mt_vulkan.session(onnxfile.straight(model_path(), w), "inpainting (manga LaMa) %dx%d" % (w, h),
                                   dims={"batch": 1, "h": h, "w": w})
         self._sessions[(h, w)] = s
         return s

@@ -109,7 +109,7 @@ def _same_card(devices):
 def _model(path):
     """The file, or for a card without half precision (GTX 10 and older) the same model in full."""
     import mt_cards
-    if mt_cards.half():
+    if mt_cards.half() or isinstance(path, bytes):       # bytes: put right on the way (LaMa), it has no halves
         return path
     import mt_widen
     with open(path, "rb") as f:

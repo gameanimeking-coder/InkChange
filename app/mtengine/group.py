@@ -158,7 +158,18 @@ def majority(lines, ids, break_ties_by_shape=False):
 
 
 def reading_sorted(lines, ids, direction):
-    """Rows top to bottom, columns right to left (by centre)."""
+    """Rows top to bottom, columns right to left (by centre); two pieces of one column from its top."""
     if direction == "h":
         return sorted(ids, key=lambda i: lines[i].centroid[1])
-    return sorted(ids, key=lambda i: -lines[i].centroid[0])
+    out = []
+    for i in sorted(ids, key=lambda i: -lines[i].centroid[0]):
+        at = len(out)
+        while at and _above(lines[i], lines[out[at - 1]]):
+            at -= 1
+        out.insert(at, i)
+    return out
+
+
+def _above(a, b):
+    """a stands over b in the same column: 地下３階 came before 大図書館 because it stood a hair further right"""
+    return abs(a.centroid[0] - b.centroid[0]) < 0.4 * min(a.font_size, b.font_size) and a.xyxy[3] <= b.xyxy[1] + 0.3 * min(a.font_size, b.font_size)

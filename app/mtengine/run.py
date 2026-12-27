@@ -1053,6 +1053,8 @@ class Engine:
         if page.units:
             with self._stage("textline_merge"):
                 mt_bubbles.recall(rgb, page.bubbles)
+                from . import merge
+                page.units = merge.once(page.units, self.log.info)
                 units, raw_mask = page.units, page.raw_mask
                 regions = self._merge(rgb, units, page.whole)
                 bubbletext.restore(regions, page.whole)

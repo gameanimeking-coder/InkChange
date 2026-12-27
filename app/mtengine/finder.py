@@ -30,6 +30,7 @@ def missing():
     return [n for n in FILES if not os.path.isfile(paths.model("judge", n))]
 
 
+SEEN = 2.3                                           # texts.again: the eyes must see that much on the letters themselves
 NEAR = -2.0                                          # so little below the limit: offered as faint
 
 
@@ -107,6 +108,10 @@ class Finder:
         self._look_ahead()
         main, aids = [q for q in got["lines"] if not q.aid], [q for q in got["lines"] if q.aid]
         kept = eye.sort(self.judge, rgb, main, sure=lambda q: q.where == "bubble" and q["score"] > 3 and q["seen"] > 0, log=self.log, page=page)
+        if os.environ.get("MT_AGAIN", "1") != "0":   # where the eyes still see writing, once more
+            more = [q for q in texts.again(got, kept) if q["seen"] >= SEEN]       # scraps beside letters are only warm from them
+            kept = kept + [q for q in eye.sort(self.judge, rgb, more, log=self.log, page=page) if q["letters"] >= 1]
+            main = main + more
         self.judge.pages += 1
         ids = {id(q) for q in kept}
         near = [q for q in main if id(q) not in ids and q.get("letters", -99) > NEAR]

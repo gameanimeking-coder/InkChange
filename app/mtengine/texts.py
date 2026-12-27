@@ -639,8 +639,9 @@ def _things_at(look, spot, box):
     return out, parts
 
 
-def _of_one_hand(lab, parts):
-    """Letters beside each other are about as thick and as large; a blot or a line of the drawing is not"""
+def _of_one_hand(lab, parts, gentle=False):
+    """Letters beside each other are about as thick and as large; a blot or a line of the drawing is not.
+    gentle: only the ground goes (again())"""
     if not parts:
         return parts
     far = cv2.distanceTransform(np.pad(lab > 0, 1).astype(np.uint8), cv2.DIST_L2, 5)[1:-1, 1:-1]
@@ -648,7 +649,7 @@ def _of_one_hand(lab, parts):
     np.maximum.at(thick, lab.ravel(), far.ravel())
     # a letter is made of strokes. A large full thing is the ground round letters, seen the wrong way about
     parts = {k: v for k, v in parts.items() if max(v[0][2] - v[0][0], v[0][3] - v[0][1]) < 40 or thick[k] <= 0.17 * max(v[0][2] - v[0][0], v[0][3] - v[0][1])}
-    if len(parts) < 3:
+    if len(parts) < 3 or gentle:
         return parts
     ids = list(parts)
     b = np.array([parts[k][0] for k in ids], float)
@@ -971,7 +972,79 @@ def find(rgb, found=None, drawn=None, sees=None):
         a, b, c, d = q.box
         ink = mask[b:d, a:c] & (owner[b:d, a:c] == q.group)
         q["seen"] = float(sees[b:d, a:c][ink].mean()) if ink.any() else -9.0
-    return dict(lines=_once(lines), mask=mask.astype(np.uint8) * 255, owner=owner)
+    return dict(lines=_once(lines), mask=mask.astype(np.uint8) * 255, owner=owner, drawn=gray, sees=sees, bubbles=(found or {}).get("bubbles", ()))
+
+
+def again(got, kept):
+    """The second round, once QIC has spoken: only where the eyes still see writing and nothing was kept. Letters on hair or
+    where paper turns to black were taken apart in the first round by the rule that letters beside each other are alike;
+    here they may differ. kept: the lines that stay -> more lines, their points in got["owner"]; QIC judges them as well.
+    Found on pages of our own (2026-12-27): all but a few of the texts missing there were seen, and sorted out"""
+    gray, sees, owner = got["drawn"], got["sees"], got["owner"]
+    h, w = gray.shape
+    free = np.ones((h, w), np.uint8)
+    for q in got["bubbles"]:
+        m, x, y = np.asarray(q[0]) > 0, int(q[1]), int(q[2])
+        free[y:y + m.shape[0], x:x + m.shape[1]][m] = 0
+    for q in kept:
+        e = int(max(5, 0.45 * q.em))
+        a, b, c, d = q.box
+        free[max(0, b - e):d + e, max(0, a - e):c + e] = 0
+    near = cv2.dilate(((sees > HOT) & (free > 0)).astype(np.uint8), np.ones((7, 7), np.uint8)) & free
+    n, lab, st, _ = cv2.connectedComponentsWithStats(near, connectivity=8)
+    spots = []
+    for k in range(1, n):
+        x, y, bw, bh, area = (int(v) for v in st[k])
+        at = np.s_[y:y + bh, x:x + bw]
+        clear = (sees[at] > CLEAR) & (lab[at] == k)
+        if min(bw, bh) < 10 or clear.sum() < 200:
+            continue
+        g = gray[at][clear]
+        if min((g < 110).mean(), (g > 150).mean()) < 0.06:           # an empty strip beside a text, warm from its neighbour
+            continue
+        spots.append(k)
+    if not spots:
+        return []
+    looks = [_Look(p, light, near > 0) for p, light in _pages(gray)]
+    out, group = [], int(owner.max())
+    for k in spots:
+        x, y, bw, bh, _area = (int(v) for v in st[k])
+        x1, y1, x2, y2 = max(0, x - 30), max(0, y - 30), min(w, x + bw + 30), min(h, y + bh + 30)
+        spot, best = lab[y1:y2, x1:x2] == k, None
+        see = sees[y1:y2, x1:x2]
+        warm = np.maximum(0, see) * spot
+        for look in looks:
+            own, parts = _things_at(look, spot, (x1, y1, x2, y2))
+            parts = _same_ground(gray[y1:y2, x1:x2], own, _of_one_hand(own, _no_ground(see, own, _warm(see, own, parts)), gentle=True))
+            if not parts:
+                continue
+            ink = np.isin(own, list(parts))
+            new = [q for q in lines_of(ink, [b for b, _s in parts.values()], x1, y1, "free", True) if not q.aid]
+            if not new:
+                continue
+            covers = np.zeros(spot.shape, bool)
+            for q in new:
+                covers[q.box[1] - y1:q.box[3] - y1, q.box[0] - x1:q.box[2] - x1] = True
+            good = 10 * float(warm[covers].sum() / max(1e-6, warm.sum())) + 5 * float(see[ink].mean())
+            if best is None or good > best[0]:
+                best = (good, ink, new)
+        if best is None:
+            continue
+        group += 1
+        _good, ink, new = best
+        page = np.zeros((h, w), bool)
+        page[y1:y2, x1:x2] = ink
+        owner[y1:y2, x1:x2][ink] = group
+        for q in new:
+            a, b, c, d = q.box
+            if min(c - a, d - b) < 6 or max(c - a, d - b) < 12:
+                continue
+            v = measures(gray, page, q)
+            own = page[b:d, a:c]
+            q["group"], q["values"], q["score"] = group, v, -99.0 if v is None else float(score(v, False))
+            q["seen"], q["again"] = float(sees[b:d, a:c][own].mean()) if own.any() else -9.0, True
+            out.append(q)
+    return out
 
 
 def for_reader(lines, shape):
@@ -992,4 +1065,5 @@ def for_reader(lines, shape):
             pts = np.array([[x1 - p, y1 - p], [x2 + p, y1 - p], [x2 + p, y2 + p], [x1 - p, y2 + p]], float)
         pts[:, 0], pts[:, 1] = pts[:, 0].clip(0, w), pts[:, 1].clip(0, h)
         out.append(TextLine(pts.round().astype(np.int64), prob=0.9 if q.where in ("bubble", "reborn") else 0.7))
+        out[-1]._mt_again = bool(q.get("again"))
     return out

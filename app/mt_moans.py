@@ -52,26 +52,44 @@ def is_sound(text):
                             or _FEELS.fullmatch(t) is not None)
 
 
-_TALK = re.compile(r"もう|まだ|また|ちょっと|もっと|ずっと|すぐ|やっと|きっと|まあ|まぁ|どう|そう|こう|なぜ|たぶん|やっぱり|いつも|ぜんぶ|すこし|とても|ほら")
+# adverbs people say that are built like a sound: doubled, or ending in っ, ん, り, っと
+_TALK = re.compile("もう|まだ|また|まあ|まぁ|どう|そう|こう|ほら|"
+                   "だんだん|いよいよ|わざわざ|なかなか|まだまだ|そろそろ|ますます|たまたま|いろいろ|ときどき|もともと|いちいち|せいぜい|とうとう|つくづく|まあまあ|まずまず|"
+                   "そこそこ|ほどほど|おのおの|さんざん|ぜんぜん|それぞれ|くれぐれ|おいおい|なくなく|やれやれ|ちかぢか|たびたび|べつべつ|はやばや|よくよく|"
+                   "もちろん|たぶん|ずいぶん|いちばん|じゅうぶん|とつぜん|やはり|やっぱり|あまり|あんまり|かなり|つまり|いきなり|ゆっくり|はっきり|しっかり|すっかり|てっきり|"
+                   "ばっかり|ぴったり|ちょっと|もっと|ずっと|やっと|きっと|ちゃんと|わざと|ほんと|なんと|ざっと|なぜ|やっぱ|いつも|ぜんぶ|すこし|とても|すぐ")
+# how the language builds a sound: doubled (ごしごし), cut short (ぱちっ, ばたん, ごろり), drawn out (すー), ぎゅっと
+_BUILT = re.compile(r"(.{1,3}?)\1+[っッー]?|.{1,4}[っッんンー]|.{2}り|.?.[っん].り|.{1,2}[っん]と|にゃ+[あぁー]*|.{1,3}[ぁぃぅぇぉァィゥェォ]")
 
 
 def is_drawn(text):
     """ぱちっ, ごしごし: a sound by the dictionary, in kana only. For writing outside the bubbles: the artist's
-    own sound stays (the user's choice), and erasing one cost half a face (2026-12-26). The dictionary
-    calls every sound an adverb; the few adverbs people say are named above"""
+    own sound stays (the user's choice), and erasing one cost half a face (2026-12-26). The dictionary calls every
+    sound an adverb, but まさか, もちろん and なるほど too: those are said, and stayed Japanese (2026-12-27).
+    So it must also be built like a sound"""
     t = bare(text)
     if not t or len(t) > 9 or not re.fullmatch(r"[ぁ-ゖァ-ヺー]+", t) or _TALK.fullmatch(t) or _REMARK.fullmatch(re.sub("[ッっ]", "", t)):
         return False
-    if len(t) == 1:                                  # one letter by itself, drawn into the picture
-        return True
+    if len(t) == 1:                                  # one letter by itself, drawn into the picture; え？ asks something
+        return not (t in "えあおうはへ" and re.search("[？?]", text))
     if is_moan(t) or _WORDS.fullmatch(t):
         return False
+    kinds = _kinds(t)
+    return bool(kinds) and kinds[0] in ("副詞", "記号") and all(k in ("副詞", "記号", "補助記号") for k in kinds) and bool(_BUILT.fullmatch(t))
+
+
+def _kinds(t):
     try:
         import mt_words
-        kinds = [p[3] for p in mt_words._pieces(t)]
+        return [p[3] for p in mt_words._pieces(t)]
     except Exception:
-        return False
-    return bool(kinds) and kinds[0] in ("副詞", "記号") and all(k in ("副詞", "記号", "補助記号") for k in kinds)
+        return []
+
+
+def is_said(text):
+    """まさか, もちろん: a word by itself that people say, never a sound, however large it is written"""
+    t = bare(text)
+    return len(t) > 1 and (bool(_TALK.fullmatch(t)) or _kinds(t) == ["副詞"] and not _BUILT.fullmatch(t))
 
 
 _FIRST = {"あ": "AH", "ぁ": "AH", "お": "OH", "ぉ": "OH", "は": "HAH", "ひ": "HII", "ふ": "MMH", "へ": "HEH",

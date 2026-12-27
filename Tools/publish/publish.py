@@ -72,6 +72,9 @@ def manifest(notes=""):
 # Models the program no longer needs. Nobody has to download anything for that, so they still count
 # in the sum as if they were there. Empty this list with the next full version.
 GONE = {}
+# Models only this PC has so far: no reason for anybody to download anything. Take a line out when the file goes out
+# (then --full), and name it in THIRD-PARTY.md.
+NOT_YET = {"models/inpainting/lama-ink.onnx"}        # LaMa trained further by us, 2026-12-27; the app does without it
 
 
 def base_now():
@@ -83,6 +86,8 @@ def base_now():
             for f in fs:
                 p = os.path.join(r, f)
                 there[os.path.relpath(p, ROOT).replace("\\", "/")] = os.path.getsize(p)
+        for p in NOT_YET:
+            there.pop(p, None)
         for p, size in GONE.items():
             if p.startswith(top + "/"):
                 there.setdefault(p, size)

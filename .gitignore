@@ -16,6 +16,7 @@ app/replay_page*.png
 gui_error.log
 output/
 pages/
+!app/parity/pages/
 result/
 cache/
 
