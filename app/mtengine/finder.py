@@ -13,6 +13,7 @@ what lies behind them. Here both answer in the way the app has always asked:
 """
 from __future__ import annotations
 
+import mt_trouble
 import os
 from concurrent.futures import ThreadPoolExecutor
 
@@ -83,10 +84,17 @@ class Finder:
         try:
             got = self._ready.result()
         except Exception:                            # its turn comes, and then it is said what is wrong
+            mt_trouble.note()
             got = None
         if got is None or got[0] != mt_bubbles._key(rgb):
             return None
         return got[1]
+
+    def rest(self):
+        """The book's pages are found: the judge's helper goes (1 GB on the card), all else stays for the next book"""
+        twin, self.judge.twin = self.judge.twin, None
+        if twin:
+            twin.stop()
 
     def close(self):
         self.next = None
@@ -98,6 +106,7 @@ class Finder:
         try:
             self.judge.start()
         except Exception:                            # said when its turn comes
+            mt_trouble.note()
             pass
 
     def detect(self, image, size=0, text_threshold=0, box_threshold=0, unclip_ratio=0, loose=None, faint=()):

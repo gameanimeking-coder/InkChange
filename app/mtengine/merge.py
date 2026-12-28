@@ -43,12 +43,26 @@ _CLOSERS = frozenset(_BRACKETS.values())
 
 # Merge -------------------------------------------------------------------
 
+def _sound_beside(a, b):
+    """A drawn sound next to a speech, its letters more than twice as large: デデーン!! went into the speech, was erased,
+    and the English of both lay across the table (2026-12-28). By the letters, not by the block they fill"""
+    import mt_moans
+    from .tails import _letter
+    p, q = (_letter(u.text or "", tuple(int(v) for v in u.xyxy)) for u in (a, b))
+    small, large = (a, b) if p < q else (b, a)
+    return max(p, q) > 2.2 * max(1.0, min(p, q)) and mt_moans.is_sound(large.text or "") and not mt_moans.is_sound(small.text or "")
+
+
 def _unit_groups(units):
     """Linked components in first-seen order, split at unusual gaps."""
     rule = dict(aspect_tol=1.3, size_tol=2, char_gap=1.0, char_gap2=3.0)
     every = range(len(units))
     beside = [(i, j) for i in every for j in every if i < j and _beside(units[i], units[j])]
+    where = [getattr(u, "_mt_home", None) for u in units]
+    beside += [(i, j) for i in every for j in every if i < j and where[i] and where[j] and where[i][0] == where[j][0] and where[i][1] and where[j][1] and _one_row(units[i], units[j])]
     pairs = beside + [(i, j) for i in every for j in every if i < j and group.can_join(units[i], units[j], **rule)]
+    # each field of a menu, each name on a map is a text of its own (group.fields)
+    beside, pairs = ([(i, j) for i, j in q if not group.apart(where[i], where[j]) and not _sound_beside(units[i], units[j])] for q in (beside, pairs))
     for component in group.groups(list(every), pairs):
         parts = []
         for ids in group.split(units, sorted(component)):
@@ -87,6 +101,13 @@ def _letter(unit):
     text = "".join((unit.text or "").split())
     n = len(text) - text.count("．") * 2 / 3
     return min(size if len(lines) == 1 else 9e9, (min(unit.area, sum(m.area for m in lines) * 1.15) / n) ** 0.5) if n > 2 else size
+
+
+def _one_row(a, b):
+    """民家 and （小） on one button, with a wide space between them"""
+    (x1, y1, x2, y2), (u1, v1, u2, v2) = a.xyxy, b.xyxy
+    s, t = _letter(a), _letter(b)
+    return min(y2, v2) - max(y1, v1) > 0.4 * min(y2 - y1, v2 - v1) and min(x2, u2) <= max(x1, u1) + 0.2 * s and a.gap_to(b) < 1.6 * max(s, t) and max(s, t) < 1.6 * min(s, t)
 
 
 def _down(unit):

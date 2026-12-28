@@ -51,7 +51,7 @@ def chk(name, cond, detail=""):
         if not QUIET:
             print("  PASS  " + name)
     else:
-        FAILS.append(name + (("  -> " + detail) if detail else ""))
+        FAILS.append(name + (("  -> " + str(detail)) if detail else ""))
         print("  FAIL  " + name + (("  -> " + detail) if detail else ""))
 
 
@@ -688,7 +688,7 @@ def test_engine():
 
 
 def test_performance():
-    """Baseline is the default; full power only on the PC that passed."""
+    """Half of the card is the default; the user's choice counts on this PC; a full card means less for that run."""
     section("performance and saving")
     import mt_perf as M
     import mt_hardware as H
@@ -700,26 +700,31 @@ def test_performance():
             M.STATE = os.path.join(d, "p.json")
             H.gpu, H.ram = (lambda: dict(big)), (lambda: dict(ram))
             M._gpu_speed, M._ram_speed = (lambda: 30.0), (lambda: 10.0)
-            chk("a new PC starts in baseline", M.decide()[0] == "baseline")
+            chk("a new PC gets half of its graphics memory", M.budget()[0] == 8 and [M.recommended(1024 * t) for t in (2, 4, 8, 12, 16, 24)] == [2, 2, 4, 6, 8, 12], str(M.budget()))
+            chk("the first start sets it and says so", "8 GB" in M.first_check() and M.first_check() == "" and M.state()["by"] == "check")
             good = M.check()
-            chk("a strong PC passes", good["passed"], str(good["rows"]))
-            M.unlock(good)
-            chk("...and then runs at full power", M.decide()[0] == "full")
-            big["free_mb"] = 4000
-            chk("memory taken by another program -> baseline for that run",
-                M.decide()[0] == "baseline" and M.state()["mode"] == "full", str(M.decide()))
-            weak = M.check()
-            chk("a full card fails the check", not weak["passed"])
-            try:
-                M.unlock(weak); refused = False
-            except ValueError:
-                refused = True
-            chk("full power cannot be unlocked without passing", refused)
-            big.update(free_mb=15000, name="Card B")
-            chk("the app copied to another PC starts in baseline", M.decide()[0] == "baseline")
-            big.update(name="Card A"); os.environ["MT_PERF"] = "baseline"
-            chk("a restart after a graphics error uses baseline", M.decide()[0] == "baseline")
+            chk("a strong PC passes the check", good["passed"] and good["gb"] == 8 and good["options"] == [2, 4, 6, 8, 12, 16], str(good))
+            M.choose(6)
+            chk("the user's choice counts", M.budget() == (6, "chosen in the settings") and M.decide()[0] == "baseline", str(M.budget()))
+            big["free_mb"] = 4500
+            chk("memory taken by another program: less for that run, the choice stays", M.budget()[0] == 4 and M.state()["gb"] == 6, str(M.budget()))
+            chk("a full card is said in the check", not M.check()["passed"])
+            big.update(free_mb=15000, name="Card B", total_mb=8000)
+            chk("the app copied to another PC looks at that one", M.budget()[0] == 2 or M.budget()[0] == 4, str(M.budget()))
+            big.update(name="Card A", total_mb=16000); os.environ["MT_PERF"] = "baseline"
+            chk("a restart after a graphics error uses the least", M.budget()[0] == 2 and M.decide()[0] == "baseline")
             del os.environ["MT_PERF"]
+            ram["free_mb"] = 5000
+            chk("too little RAM: less of it for that run", M.ram_budget()[0] == 4, str(M.ram_budget()))
+            ram["free_mb"] = 3000
+            chk("...and low-memory mode when hardly any is free", M.ram_budget()[0] == 2 and not M.plan(False)["all"], str(M.plan(False)))
+            ram["free_mb"] = 20000
+            M.choose(12, ram=8)
+            chk("8 GB of RAM and 12 on the card: all loaded at the start, the translator too", M.plan(True)["start"] == ["finder", "reader", "painter", "translator"] and not M.plan(True)["book_first"], str(M.plan(True)))
+            M.choose(8, ram=4)
+            chk("4 GB: finder, reader and painter; the built-in translator does the book in one go",
+                M.plan(False)["start"] == ["finder", "reader", "painter"] and M.plan(False)["all"] and M.plan(True)["book_first"], str((M.plan(False), M.plan(True))))
+            M.choose(6)
             H.gpu = lambda: None
             chk("no Vulkan card: a clear NO, no crash",
                 not M.check()["passed"] and M.decide()[0] == "baseline")
@@ -1138,6 +1143,50 @@ def test_exchange():
         _u("は、はは", 1140, 177, 1166, 289)) == ["は、ははそんな馬鹿なことがあるか"])
     chk("...and one column with a space in it, from its top", _said(_u("地下３階", 528, 1716, 555, 1814), _u("大図書館", 527, 1597, 554, 1695)) == ["大図書館地下３階"])
     chk("...but not what stands apart", len(_said(_u("魔力", 534, 1126, 568, 1189), _u("全開", 430, 1127, 463, 1189))) == 2)
+    from mtengine import group as _gp, faults as _fa
+    _menu = np.full((300, 500, 3), 90, np.uint8)
+    _menu[20:110, 20:300], _menu[130:220, 20:300] = 235, 235
+    _home = _gp.fields(_menu)
+    def _f(text, *b):
+        q = _u(text, *b); q._mt_home = _home(q); return q
+    _one, _two, _three = _f("民家", 50, 45, 120, 80), _f("（小）", 170, 45, 230, 80), _f("畑", 50, 155, 85, 190)
+    chk("each field of a menu is a text of its own", sorted(_said(_one, _two, _three)) == ["民家（小）", "畑"], str(_said(_one, _two, _three)))
+    _sign = np.full((400, 600, 3), 90, np.uint8)
+    _sign[20:75, 20:200], _sign[100:380, 20:580] = 235, 235
+    _home = _gp.fields(_sign)
+    chk("a word in a tight frame is a sign, on a whole panel it is not",
+        [(_home(_u("エルウィン", *b)) or (0, 0, 0))[2] for b in ((25, 25, 190, 70), (400, 120, 460, 300))] == [True, False])
+    import cv2 as _cv, mt_bubbles as _mb
+    _row = np.full((300, 500), 235, np.uint8)
+    _cv.putText(_row, "HOUSE HNE", (90, 165), _cv.FONT_HERSHEY_SIMPLEX, 2, 0, 5)
+    _tip = _cv.warpAffine(_row, _cv.getRotationMatrix2D((250, 150), 12, 1), (500, 300), borderValue=235)
+    chk("a tilted line is seen as tilted, a straight one is not", abs(_gp.lean(_tip, (80, 70, 430, 230)) + 12) <= 2 and _gp.lean(_row, (80, 110, 430, 180)) == 0)
+    import mt_slant as _sl, glob as _glob
+    _btn = np.full((300, 500, 3), 235, np.uint8)
+    _cv.rectangle(_btn, (60, 100), (440, 200), (20, 20, 20), 3)
+    _bare = _cv.warpAffine(_btn, _cv.getRotationMatrix2D((250, 150), 12, 1), (500, 300), borderValue=(235,) * 3)
+    _cv.putText(_btn, "HOUSE HNE", (90, 165), _cv.FONT_HERSHEY_SIMPLEX, 2, (20, 20, 20), 5)
+    _btn = _cv.warpAffine(_btn, _cv.getRotationMatrix2D((250, 150), 12, 1), (500, 300), borderValue=(235,) * 3)
+    _row_ = _sl.look(_btn, (85, 80, 425, 220), -12)
+    _gone = _btn.copy()
+    _gone[_row_.hole(_btn.shape) > 0] = 235
+    chk("on a tilted button the letters go and the frame stays", int(np.abs(_gone.astype(int) - _bare).max()) < 60)
+    _fnt = _glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fonts", "InkChange-Narrow.ttf"))[0]
+    _sgn = lambda t: type("R", (), {"translation": t, "xyxy": (85, 80, 425, 220), "_mt_slant": -12})()
+    _let, _rdy = _sl.letter(_gone, _btn, [_sgn("House (small)")], _fnt)
+    import mt_typeset as _mts
+    chk("the lettering of the page leaves it alone", np.array_equal(np.asarray(_mts.render_from_engine(_let.copy(), [], _fnt, original_img=_btn, ready=_rdy))[_rdy], _let[_rdy]))
+    chk("its English stands aslant inside the frame", _gp.lean(_let[..., 0], (100, 90, 400, 210)) == -12 and (np.abs(_let.astype(int) - _gone).max(axis=2) > 80).sum() > 300)
+    chk("without a translation the Japanese is put back", int(np.abs(_sl.letter(_gone, _btn, [_sgn("")], _fnt)[0].astype(int) - _btn).max()) < 60)
+    _lean = lambda a: (np.ones((70, 240), bool), 60, 100, (60, 100, 300, 170))
+    _dt = {"bubbles": [], "units": [], "exact": [], "silent": []}
+    _dw = _mb.with_signs(_dt, [_lean(0)])
+    chk("a sign becomes a small bubble, once, and counts as a sign", len(_dw["bubbles"]) == 1 and _mb.is_sign(0, _dw)
+        and len(_mb.with_signs(_dw, [_lean(0)])["bubbles"]) == 1 and not _dt["bubbles"])
+    _r1, _r2 = _u("民家", 50, 60, 120, 100), _u("（小）", 180, 40, 250, 80)
+    chk("a tilted row is read from its left", _gp.reading_sorted([_r2, _r1], [0, 1], "h") == [1, 0])
+    _sp = [type("R", (), {"text": t})() for t in ("お肉お肉", "お肉にく", "にくお肉", "おにく", "いやな予感がする")]
+    chk("words drawn all round a face stay, a sentence does not", [r.text for r in _fa.Faults._all_round(_sp, type("P", (), {"drawn": []})())] == ["お肉お肉", "お肉にく", "にくお肉", "おにく"])
     chk("what is found twice is said once", [u.text for u in _mg.once([_u("鐘が鳴る", 440, 1650, 480, 1790), _u("そして鐘が鳴る", 438, 1640, 520, 1795)])] == ["そして鐘が鳴る"])
     from mtengine import ours as _ours
     _keep, _ours.Panels = _ours.Panels, type("Two", (), {"find": lambda self, im, *a, **k: [(60, 60, 1010, 430), (60, 500, 1010, 1040)]})
@@ -1691,7 +1740,8 @@ def test_answers():
     chk("a doubtful letter is weighed in its sentence", mt_words.real_words(signs, second) == "嗅覚が鋭く人を襲う")
     second[3] = [("鏡", 0.9), ("鋭", 0.05)]
     chk("...and stays when the reader is sure", mt_words.real_words(signs, second) == "嗅覚が鏡く人を襲う")
-    with open(os.path.join(HERE, "..", "models", "ocr", "baberu", "vocab.json"), encoding="utf-8") as f_:
+    import mt_baberu
+    with open(os.path.join(mt_baberu.MODEL_DIR, "vocab.json"), encoding="utf-8") as f_:
         mt_words.set_letters(json.load(f_))
     signs = list("これは骨童品だ")
     second = [[(c, 0.99)] for c in signs]

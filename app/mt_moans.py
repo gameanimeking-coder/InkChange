@@ -6,6 +6,7 @@ into the artwork stay as they are. A language model is bad at moans (it made
 """
 from __future__ import annotations
 
+import mt_trouble
 import re
 
 _MARKS = r"\s\u3000~〜～ー－\-―─.．…・･、。,！!？?♡♥❤♪゛゜\"'“”"
@@ -88,6 +89,7 @@ def _kinds(t):
         import mt_words
         return [p[3] for p in mt_words._pieces(t)]
     except Exception:
+        mt_trouble.note()
         return []
 
 

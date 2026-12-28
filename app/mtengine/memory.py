@@ -13,6 +13,7 @@ on where it was.
 """
 from __future__ import annotations
 
+import mt_trouble
 import collections
 import hashlib
 import os
@@ -92,8 +93,10 @@ class Memory:
         import mt_context
         lines = list(self.said.values())
         called = set(re.findall("([ァ-ヺー]{2,})(?:%s)" % mt_context.HONORIFICS, "\n".join(lines)))
+        # of two letters (ネム) it is no term: called by it in three texts at least (2026-12-28, b 063)
+        often = lambda n: len(n) == 2 and sum(bool(re.search("(?<![ァ-ヺー])%s(?![ァ-ヺー])" % n, t)) for t in lines) >= 3
         return {n for n in mt_context.page_names(lines)
-                if self.terms[n] >= 2 or n in called or not re.fullmatch("[ァ-ヺー]+", n)}
+                if self.terms[n] >= 2 or n in called or often(n) or not re.fullmatch("[ァ-ヺー]+", n)}
 
     def lines(self):
         """Every sure text that holds a word the book uses more than once, for the translator."""
@@ -158,6 +161,7 @@ class Store:
         except FileNotFoundError:
             return None
         except Exception:                        # cut off by a power cut: read the page again
+            mt_trouble.note()
             self.drop(key)
             return None
 

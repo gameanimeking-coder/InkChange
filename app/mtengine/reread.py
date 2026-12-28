@@ -1,6 +1,7 @@
 """Read missed, uncertain or incomplete bubble lettering as a single crop."""
 from __future__ import annotations
 
+import mt_trouble
 import re
 import unicodedata
 
@@ -126,6 +127,7 @@ def settle(text, sure, coloured):
             return text
         return ""
     except Exception:
+        mt_trouble.note()
         return ""
 
 
@@ -157,6 +159,7 @@ def coloured(image, ink):
         saturation, value = np.median(hsv[:, 1:], axis=0)
         return bool(saturation >= 100 and value >= 65)
     except Exception:
+        mt_trouble.note()
         return False
 
 
@@ -267,6 +270,7 @@ def _locations(places, units, box_of):
                 if cover > 0.1 or any(c > 0.1 for c in member_cover):
                     touches.add(k)
             except Exception:
+                mt_trouble.note()
                 blocked.add(k)
 
         # A joined reading belongs to neither half on its own.
@@ -414,6 +418,10 @@ def _decision(image, job, text, conf, unit_of):
         if not (accepted and (_moan(accepted) or (conf >= 0.6 and conf > max(unsure)))):
             return None, "", [], None                  # no better: all stays as it was
     elif kind == "unsure":
+        # 畑 by itself, 畑（小） with all of its sign: two looks that agree, though neither is sure (2026-12-28, d 120)
+        known = _plain("".join(u.text for u in units))
+        if not accepted and conf >= 0.6 and re.search("[一-龯]", known) and known in _plain(text) and len(_plain(text)) <= len(known) + 2:
+            accepted = text.strip()
         if not (accepted and
                 (_moan(accepted) or
                  (conf >= 0.6 and conf > max(float(u.prob) for u in units)))):
@@ -495,6 +503,7 @@ def _two_views(image, work, small, texts, confidences, reader):
                 if like[best] >= 2 * 0.9 and len(re.findall(r"[ぁ-ゖ一-龯]", _plain(looks[best]))) >= 5:
                     texts[i], confidences[i] = looks[best].replace("\n", ""), 0.9
     except Exception:
+        mt_trouble.note()
         pass                                     # the first reading stands
 
 
@@ -546,6 +555,7 @@ def _second_try(image, work, texts, confidences, reader):
             if float(conf) >= 0.75 and len(re.findall(r"[一-龯]", text)) >= 2:
                 texts[i], confidences[i] = text, float(conf)
     except Exception:
+        mt_trouble.note()
         pass                                     # the first reading stands
 
 
@@ -602,10 +612,13 @@ def _third_try(image, work, texts, confidences, reader):
                 continue                          # nothing, or a drawn sound: stays as it is
             if one == two and _moan(a) and min(p, q) >= 0.5:
                 texts[i], confidences[i] = a.strip(), max(p, q)
+            elif old == one == two and re.search("[一-龯]", old) and min(p, q, float(confidences[i])) >= (0.4 if len(old) >= 3 or float(confidences[i]) >= 0.5 else 0.6) and len(old) >= 2:
+                confidences[i] = 0.9              # 畑（小） three times alike, 0.7 each: what is no writing reads otherwise each time
             elif hearts and p >= 0.6 and (one == two and q >= 0.6 or
                                           len(old) > len(one) and old.startswith(one) or old == one):
                 texts[i], confidences[i] = a.strip(), max(p, 0.9)
     except Exception:
+        mt_trouble.note()
         pass                                     # the earlier reading stands
 
 
@@ -636,6 +649,7 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
         drawn = [] if drawn is None else drawn
         occupants, blocked, lines = _locations(places, original, _box)
     except Exception:
+        mt_trouble.note()
         return kept
 
     work = []
@@ -654,6 +668,7 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
                     small[id(job)] = place
                 work.append(job)
         except Exception:
+            mt_trouble.note()
             continue
 
     taken = {id(u) for job in work for u in job[1]}
@@ -666,6 +681,7 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
                     work.append(job)
                     taken |= {id(u) for u in job[1]}
         except Exception:
+            mt_trouble.note()
             continue
 
     if not work:
@@ -676,6 +692,7 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
             [job[-1] for job in work], with_confidence=True)
         texts, confidences = list(texts), list(confidences)
     except Exception:
+        mt_trouble.note()
         return original
 
     _two_views(image, work, small, texts, confidences, reader)
@@ -689,6 +706,7 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
         idle = pattern.nothing([(work[i][-1], texts[i], float(confidences[i])) for i in alone], reader.baberu)
         made_up = {i for i, no in zip(alone, idle) if no or pattern.crowded(work[i][3][0], texts[i])}
     except Exception:
+        mt_trouble.note()
         pass                                     # then as it was read
 
     removed = set()
@@ -730,8 +748,10 @@ def bubbles(image, kept, det, impacts, reader, log=lambda s: None,
             try:
                 log(message)
             except Exception:
+                mt_trouble.note()
                 pass
         except Exception:
+            mt_trouble.note()
             continue
 
     result = []

@@ -17,6 +17,7 @@ wrong meanings in 5 of 87 lines; Hy-MT3 1.8B had 13, Gemma 4 E2B 22.
 """
 from __future__ import annotations
 
+import mt_trouble
 import ctypes
 import json
 import logging
@@ -167,6 +168,28 @@ def _one_card():
     return env
 
 
+def give_back(process):
+    """The model's word tables lie in the RAM as a loan from the file on the disk, 3.7 GB, though each word needs one line of
+    them. Windows takes them back when it is asked to: it goes on with less than 0.1 GB, as fast and with the same words
+    (2026-12-28, user: fix its memory). What is needed again comes from the disk by itself."""
+    if os.name != "nt":
+        return False
+    try:
+        kernel, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+        kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        psapi.EmptyWorkingSet.argtypes, psapi.EmptyWorkingSet.restype = [wintypes.HANDLE], wintypes.BOOL
+        handle = kernel.OpenProcess(0x0500, False, process.pid)              # ask about it, and set its limits
+        if not handle:
+            return False
+        done = bool(psapi.EmptyWorkingSet(handle))
+        kernel.CloseHandle(handle)
+        return done
+    except Exception:
+        mt_trouble.note()
+        return False
+
+
 class Server:
     def __init__(self):
         self.process = self._job = self._log = None
@@ -196,7 +219,8 @@ class Server:
         logger.info("Built-in translator is loading")
         self.process = subprocess.Popen(
             [server_path(), "-m", find_model(), "-ngl", "0" if cpu else "99", "-c", "6144",
-             "-np", "1", "--host", "127.0.0.1", "--port", str(port), "--jinja", "--reasoning-budget", "0", "--no-webui"],
+             "-np", "1", "--host", "127.0.0.1", "--port", str(port), "--jinja", "--reasoning-budget", "0", "--no-webui",
+             "--cache-ram", "0"],              # else it keeps up to 8 GB of old questions
             stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log, env=_one_card(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self._job = _end_with_us(self.process)
@@ -206,6 +230,7 @@ class Server:
             try:
                 if requests.get(self.url + "/health", timeout=2).status_code == 200:
                     logger.info("Built-in translator ready (%.0f s)", time.time() - began)
+                    give_back(self.process)
                     return
             except requests.RequestException:
                 pass
@@ -289,6 +314,7 @@ class BuiltinModel(Exchange):
         try:
             self.server.start()
         except Exception:                                    # noqa: BLE001
+            mt_trouble.note()
             pass
 
     @staticmethod

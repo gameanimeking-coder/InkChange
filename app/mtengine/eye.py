@@ -20,6 +20,7 @@ What is judged a drawing is not erased or painted: it stays as it was drawn.
 """
 from __future__ import annotations
 
+import mt_trouble
 import base64
 import io
 import os
@@ -93,6 +94,8 @@ class Judge:
     def _helper(self):
         """A second one beside it: a fifth faster, the same answers to the last digit; a third brings nothing more.
         It takes 1 GB, so only where the card has plenty to spare. Nobody waits for it: it helps once it is there"""
+        if os.environ.get("MT_JUDGE_TWIN") == "0":       # little graphics memory (mt_perf.py)
+            return None
         if self.twin is None:
             self.twin = Judge()
             self.twin.twin = False                   # it has none of its own
@@ -105,6 +108,7 @@ class Judge:
                         twin.start()
                         twin.ready = not twin.over
                 except Exception:                    # one will do
+                    mt_trouble.note()
                     pass
                 if twin.over:
                     twin.stop()
@@ -127,7 +131,8 @@ class Judge:
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=builtin._one_card(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.job = builtin._end_with_us(self.process)
         began = time.time()
-        while time.time() - began < 60 and self.process.poll() is None:
+        own = self.process
+        while time.time() - began < 60 and own is self.process and own is not None and own.poll() is None:
             try:
                 if requests.get(self.url + "/health", timeout=2).status_code == 200:
                     self.mark = requests.get(self.url + "/props", timeout=5).json().get("media_marker") or "<__media__>"
@@ -135,6 +140,10 @@ class Judge:
             except requests.RequestException:
                 pass
             time.sleep(0.1)
+        if self.over:                                # sent away again while it was starting: the pages were found without it
+            if own is not None and own.poll() is None:
+                own.terminate()
+            return
         self.stop()
         raise RuntimeError("the judge (QIC) did not start")
 

@@ -51,7 +51,7 @@ app\                        OUR CODE - edit here
   mt_speed.py               skips debug images the app never keeps.
   mtengine\                 OUR ENGINE (python -m mtengine local -i ...)
     run.py                    the page loop and command line
-    detect.py  read.py        text lines; Baberu OCR + colours
+    detect.py  read.py        text lines; Baberu OCR (trained further by us: models/ocr/ink) + colours
     group.py  merge.py        lines -> speeches, filters, reading order
     panels.py                 the page's panels
     translate.py              custom_openai / gemini / builtin

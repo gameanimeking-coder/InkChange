@@ -53,3 +53,12 @@ bars("chart_finder", "Lines of text our own finder finds, version 2.0", "24 page
 bars("chart_eraser", "Erasing letters from clean artwork, version 2.0", "How far from the real artwork, in steps of grey out of 255: less is better. 146 places of two books.",
      [("Plain paper", [(0.3, "a"), (1.5, "c")]), ("Soft shading", [(1.0, "a"), (1.8, "c")]), ("A few lines", [(4.2, "a"), (4.4, "c")]), ("Dots", [(14.8, "a"), (14.8, "c")]),
       ("Dense drawing", [(19.5, "a"), (19.5, "c")])], 20, "", ("Our lines first, LaMa for the rest", "LaMa alone (version 1.0)"))
+bars("chart_reader", "Letters read wrong out of 100, version 2.1", "384 pieces of lettering made by our own code. Its fonts are those of the practice, so this flatters our reader. Less is better.",
+     [("Clean print", [(1.0, "a"), (3.0, "c")]), ("Small print", [(1.2, "a"), (3.6, "c")]), ("Tilted", [(0.6, "a"), (5.8, "c")]), ("On dots", [(0.2, "a"), (8.6, "c")]),
+      ("Numbers across a column", [(0.6, "a"), (4.0, "c")]), ("Hollow letters", [(4.3, "a"), (20.1, "c")]), ("All twelve kinds", [(1.0, "a"), (5.2, "c")])], 24, "",
+     ("Trained further by us", "Baberu OCR as it came"))
+bars("chart_painter", "Redrawing real artwork, version 2.1", "How far from the real artwork, in steps of grey out of 255: less is better. 146 places of two books, the painter alone.",
+     [("Plain paper", [(0.7, "a"), (0.9, "c")]), ("Soft shading", [(0.7, "a"), (1.1, "c")]), ("A few lines", [(3.0, "a"), (3.7, "c")]), ("Dots", [(11.7, "a"), (13.2, "c")]),
+      ("Dense drawing", [(16.3, "a"), (17.6, "c")])], 20, "", ("Trained further by us", "LaMa as it came, its fault repaired (2.0.1)"))
+bars("chart_speed", "Erasing and lettering, seconds for one page, version 2.1", "28 pages of a magazine (three are in both rows), with a stand-in for the translator, on a Radeon RX 6800 XT. Finding and reading are not in it.",
+     [("12 pages, nothing special", [(7.1, "a"), (9.7, "b")]), ("19 pages, 16 with a hidden error", [(6.8, "a"), (62.1, "b")])], 70, " s", ("Now", "Before the repair"))

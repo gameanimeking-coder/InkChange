@@ -43,6 +43,8 @@ G.RESULT_DIR = os.path.join(T, "result")
 G.TIMINGS_PATH = os.path.join(T, "timings.log")
 REAL_APP, G.PRIVATE = G.APP_DIR, os.path.join(T, "app")
 os.makedirs(G.PRIVATE)
+import mt_perf
+mt_perf.STATE = os.path.join(G.PRIVATE, "_perf.json")      # not the user's own
 asked, answer, opened = [], {"yes": True}, []
 for n in ("showinfo", "showerror", "showwarning"):
     setattr(G.messagebox, n, lambda *a, _n=n, **k: asked.append((_n, a[1] if len(a) > 1 else "")))
@@ -540,10 +542,17 @@ def main():
     app = fresh()
     mt_cards._CACHE = [one]
     app.show_option("Speed")
-    check("one card: its name, and nothing to choose", "Card A" in words() and not lists() and "MT_CARD" not in app._build_env("builtin"))
+    check("one card: its name, and no card to choose, only how much memory", "Card A" in words() and len(lists()) == 2 and "MT_CARD" not in app._build_env("builtin"))
+    pick = lists()[0]
+    check("graphics memory: what fits this PC, half of it recommended", sum("recommended" in v for v in pick.list()) == 1 and all(v.split()[1] == "GB" for v in pick.list()), str(pick.list()))
+    pick.choose(pick.list()[0])
+    check("...chosen, it is kept", mt_perf.state().get("gb") == mt_perf.CHOICES[0] and mt_perf.chosen() == (mt_perf.CHOICES[0], "user"), str(mt_perf.state()))
+    pick = lists()[1]
+    pick.choose(pick.list()[0])
+    check("system RAM is chosen beside it, the other choice stays", mt_perf.state().get("ram") == 2 and mt_perf.state().get("gb") == mt_perf.CHOICES[0] and mt_perf.plan(True)["book_first"], str(mt_perf.state()))
     mt_cards._CACHE = [dict(one, kind="built-in", name="Chip B", index=0), one]
     app.show_option("Speed")
-    check("a laptop with two: a choice, the strong one first", len(lists()) == 1 and "Chip B and Card A" in words() and app.card_var.get() == app.CARDS[0])
+    check("a laptop with two: a choice, the strong one first", len(lists()) == 3 and "Chip B and Card A" in words() and app.card_var.get() == app.CARDS[0])
     app.card_var.set(app.CARDS[1])
     check("the built-in chip chosen: the engine is told, and it is kept", app._build_env("builtin").get("MT_CARD") == "saving" and app._current_settings()["card"] == "saving")
     check("...also the next time", fresh(card="saving").card_var.get() == app.CARDS[1])

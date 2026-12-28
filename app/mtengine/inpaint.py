@@ -82,17 +82,22 @@ class Inpainter:
         self._sessions = {}
 
     def _session(self, h, w):
-        """One session per page size (fixed sizes run faster); two are kept."""
+        """One session per page size (fixed sizes run faster); as many are kept as the memory allows (mt_perf.py)."""
         import mt_vulkan
         s = self._sessions.pop((h, w), None)
         if s is None:
-            if len(self._sessions) >= 2:
+            if len(self._sessions) >= max(1, int(os.environ.get("MT_PAINTER_SIZES") or 2)):
                 self._sessions.pop(next(iter(self._sessions)))
             from . import onnxfile
             s = mt_vulkan.session(onnxfile.straight(model_path(), w), "inpainting (manga LaMa) %dx%d" % (w, h),
                                   dims={"batch": 1, "h": h, "w": w})
         self._sessions[(h, w)] = s
         return s
+
+    def warm(self):
+        """Its usual sizes, loaded ahead"""
+        for s in WINDOWS[:max(1, int(os.environ.get("MT_PAINTER_SIZES") or 2))]:
+            self._session(s, s)
 
     def fill(self, image, mask, size=2048, log=None):
         """-> the page with the masked pixels redrawn (new array)."""

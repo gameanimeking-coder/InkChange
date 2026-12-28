@@ -1,5 +1,6 @@
 """Locate small Japanese reading aids beside vertical or horizontal text."""
 
+import mt_trouble
 import re
 
 import cv2
@@ -255,6 +256,7 @@ def columns(ink, vertical=True):
                 out.append((t, a.shape[1] - r, b, a.shape[1] - l, size))
         return out
     except Exception:
+        mt_trouble.note()
         return []
 
 
@@ -518,6 +520,7 @@ def mask(image, boxes, vertical=None, closed=None):
         h, w = a.shape[:2]
         result = np.zeros((h, w), bool)
     except Exception:
+        mt_trouble.note()
         return np.zeros((0, 0), bool)
 
     try:
@@ -560,6 +563,7 @@ def mask(image, boxes, vertical=None, closed=None):
         if found is not None:
             result[y:bb, x:rr] = found
     except Exception:
+        mt_trouble.note()
         pass
     return result
 
@@ -660,6 +664,7 @@ def hide(image, box, ink):
         part[target] = np.asarray(paper, dtype=np.uint8)
         return crop, found
     except Exception:
+        mt_trouble.note()
         return crop, None
 
 

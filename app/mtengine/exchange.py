@@ -19,6 +19,7 @@ builtin.BuiltinModel and translate._Service are the two there are.
 """
 from __future__ import annotations
 
+import mt_trouble
 import logging
 import math
 import os
@@ -153,6 +154,7 @@ def _terms(lines):
         try:
             toks = mt_context._tag(line)
         except Exception:
+            mt_trouble.note()
             return []
         run, last = "", None
         for w in toks + [None]:

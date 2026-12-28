@@ -17,6 +17,7 @@ A letter the reader never offers is found by its looks (alike(), look(), 2026-12
 is no word, 董 looks like 童, 骨董品 (antique) is one.
 MT_WORDS=0 turns it off; anything that fails here leaves the text as it was.
 """
+import mt_trouble
 import collections
 import math
 import os
@@ -104,6 +105,7 @@ def alike(letter):
         else:
             known[letter] = []
     except Exception:
+        mt_trouble.note()
         known[letter] = []
     return known[letter]
 
@@ -191,6 +193,7 @@ def met(text, sure=1.0):
             _book.update(w for _a, w, known, kind, _s in _pieces(text)
                          if known and kind == "名詞" and len(_KANJI.findall(w)) >= 2 and w not in _book)
     except Exception:
+        mt_trouble.note()
         pass
 
 
@@ -243,4 +246,5 @@ def real_words(signs, second):
                      if known and kind == "名詞" and len(_KANJI.findall(w)) >= 2)
         return text
     except Exception:
+        mt_trouble.note()
         return "".join(signs)

@@ -160,8 +160,8 @@ LANGS = {
 # 1280x1796 page, 1536 ran at 1096x1536 and took 6.3 s of a 25 s page.
 # Those times were the old engine's. Measured again 2026-12-22 with ours on a
 # 984x1400 page: 1024 = 0.5 s, 1.7 GB graphics memory; full size = 0.9 s,
-# 2.9 GB, sharper lines and about 8% less damage to the art. Without full power
-# mt_perf still limits it to 1024.
+# 2.9 GB, sharper lines and about 8% less damage to the art. With less than
+# 6 GB (mt_perf) larger pages are done in pieces of 1024.
 INPAINT_SIZES = {
     "Sharp (1536)  - recommended": 1536,
     "Balanced (1024)": 1024,
@@ -653,6 +653,7 @@ class App(mt_screens.Screens):
         self.root.bind("<Right>", lambda e: self._key_nav(1))
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(80, self._drain_log)
+        self.root.after(700, self._first_check)
         # Follow the window between monitors with different scaling, the way
         # a browser does: it is built again at the new size straight away.
         self._dpi_seen = _window_dpi(root)
@@ -1066,10 +1067,23 @@ class App(mt_screens.Screens):
         ttk.Button(nav, text="Close", command=win.destroy).pack(side="right", padx=6)
         load(state["idx"])
 
+    def _first_check(self):
+        """The first start on a PC: look at its graphics card and set what fits (user, 2026-12-28)."""
+        import threading
+        import mt_perf
+
+        def look():
+            try:
+                said = mt_perf.first_check()
+            except Exception:                        # noqa: BLE001 - then every run decides by itself
+                said = ""
+            if said:
+                self.log_queue.put(("__CALL__", lambda: self.notice(said)))
+        threading.Thread(target=look, daemon=True).start()
+
     def _open_performance(self):
-        """Baseline or full power. Full needs a passed check of this PC; the
-        check runs in its own process so the window never holds graphics
-        memory (and a driver problem cannot take the app down)."""
+        """What this PC has, and how much graphics memory suits it. The check runs in its own process
+        so the window never holds graphics memory (and a driver problem cannot take the app down)."""
         import mt_perf
         win = self._tab("speed")
         if win is None:
@@ -1080,12 +1094,10 @@ class App(mt_screens.Screens):
         ttk.Label(frm, textvariable=now, font=self.look.strong).grid(
             row=0, column=0, columnspan=3, sticky="w")
         ttk.Label(frm, justify="left", text=(
-            "Baseline works on any PC with a Vulkan graphics card. It needs about\n"
-            "2 GB of graphics memory and 3.5 GB of RAM, but is slower.\n"
-            "Full power keeps everything loaded: up to 6 GB of graphics memory and\n"
-            "8 GB of RAM. The finished pages are the same.\n\n"
-            "Full power is unlocked when this PC passes the check. If memory is\n"
-            "short when a run starts, that run uses baseline by itself.")
+            "InkChange runs from 2 GB of graphics memory and 3.6 GB of RAM up. With more it does not\n"
+            "have to load the same parts again and again. The finished pages look the same.\n\n"
+            "Recommended is half of what the graphics card has, so that the PC stays usable.\n"
+            "When other programs need the card, a run takes less by itself.")
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 10))
         table = ttk.Frame(frm); table.grid(row=2, column=0, columnspan=3, sticky="ew")
         msg = tk.StringVar()
@@ -1094,10 +1106,10 @@ class App(mt_screens.Screens):
         result = {}
 
         def refresh():
-            full = mt_perf.state().get("mode") == "full"
-            now.set("Now: Full Power" if full else "Now: Baseline")
-            b_base.config(state="normal" if full else "disabled")
-            b_full.config(state="normal" if result.get("passed") and not full else "disabled")
+            gb = mt_perf.chosen()[0]
+            now.set("Now: up to %d GB of graphics memory" % gb)
+            best = result.get("gb")
+            b_use.config(text="Use %d GB" % best if best else "Use What Is Recommended", state="normal" if best and best != gb else "disabled")
 
         def show(res, error=""):
             if not win.winfo_exists():
@@ -1116,10 +1128,8 @@ class App(mt_screens.Screens):
                 for c, t in ((1, x["what"]), (2, x["found"]), (3, "needs " + x["needed"])):
                     ttk.Label(table, text=t).grid(row=r, column=c, sticky="w", padx=(10, 0))
             bad = [x["what"].lower() for x in res["rows"] if not x["ok"]]
-            msg.set("Everything is green. You can switch to full power." if res["passed"]
-                    else "Not enough: %s. Baseline is the right setting. If other programs "
-                         "are using the memory (LM Studio, a game), close them and check "
-                         "again." % ", ".join(bad))
+            msg.set(("Recommended for this PC: up to %d GB." % res["gb"]) + ("" if not bad else
+                    " Short right now: %s. If other programs are using it (LM Studio, a game), close them." % ", ".join(bad)))
             refresh()
 
         def check():
@@ -1147,23 +1157,16 @@ class App(mt_screens.Screens):
                 self.log_queue.put(("__CALL__", lambda: show(res, err)))
             threading.Thread(target=run, daemon=True).start()
 
-        def use_full():
-            mt_perf.unlock(result)
-            msg.set("Full power is on, from the next run.")
-            refresh()
-
-        def use_baseline():
-            mt_perf.lock()
-            msg.set("Baseline is on, from the next run.")
+        def use():
+            mt_perf.choose(result["gb"], "check", result.get("ram"))
+            msg.set("Up to %d GB from the next run." % result["gb"])
             refresh()
 
         b_check = ttk.Button(frm, text="Check This PC", command=check)
         b_check.grid(row=4, column=0, sticky="w")
-        b_full = ttk.Button(frm, text="Use Full Power", command=use_full)
-        b_full.grid(row=4, column=1, padx=6)
-        b_base = ttk.Button(frm, text="Use Baseline", command=use_baseline)
-        b_base.grid(row=4, column=2, sticky="e")
-        self._perf_ui = {"win": win, "check": check, "full": b_full, "base": b_base,
+        b_use = ttk.Button(frm, text="Use What Is Recommended", command=use)
+        b_use.grid(row=4, column=1, padx=6)
+        self._perf_ui = {"win": win, "check": check, "use": b_use,
                          "now": now, "msg": msg, "show": show}
         refresh()
 
@@ -1898,7 +1901,7 @@ class App(mt_screens.Screens):
                         break
                     self.log_queue.put("\n[!] The graphics card ran into a problem - "
                                        "restarting the engine with less memory "
-                                       "(baseline) and going on.\n\n")
+                                       "(2 GB) and going on.\n\n")
                     env["MT_PERF"] = "baseline"
                     env["MT_TS_DUMP_GOES_ON"] = "1"          # the pages done so far keep their wording
                     self.log_queue.put(("__AGAIN__",))
@@ -2058,17 +2061,24 @@ class App(mt_screens.Screens):
                 self.log_queue.put(("__READING__", m.group(1), int(m.group(2)), int(m.group(3))))
                 self._was_read += m.group(1) == "reading it"
                 timings, cur, t0 = [], None, time.time()
-            if "Performance: " in line:
+            power = re.search(r"Graphics memory: up to (\d+) GB - (.*)", line)
+            if power:
                 import mt_hardware                   # here, for the answer can take a second
                 try:
                     card = (mt_hardware.gpu() or {}).get("name") or ""
                 except Exception:                    # not every card says it
                     card = ""
-                self.log_queue.put(("__POWER__", "Performance: full" in line, card))
+                self.log_queue.put(("__POWER__", power.group(1), card, power.group(2).strip()))
             if "translator is loading" in line:
                 self.log_queue.put(("__AI_LOADS__",))
             elif "translator ready" in line:
                 self.log_queue.put(("__AI_READY__",))
+            m = re.search(r"Loading now: (.+) \((\d+) of (\d+)\)", line)
+            if m:                      # run.preload: what stays loaded, one part after the other
+                self.log_queue.put(("__LOADS__", m.group(1), int(m.group(2)), int(m.group(3))))
+            m = re.search(r"Translating the book: (\d+) of (\d+)", line)
+            if m:
+                self.log_queue.put(("__SAYING__", int(m.group(1)), int(m.group(2))))
             if "The book is read." in line:
                 self.log_queue.put(("__READ__",))
             if re.search(r"\b(ERROR|Error)\b", line):

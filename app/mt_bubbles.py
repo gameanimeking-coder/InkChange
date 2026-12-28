@@ -327,9 +327,18 @@ def detect(rgb):
             _CACHE.clear()
         _CACHE[key] = res
         return res
-    except Exception:
+    except Exception as e:
         if os.environ.get("MT_BUBBLE_DEBUG"):              # else fail soft on bad input
             raise
+        # never without a word: pages without their bubbles looked like twelve different faults (2026-12-28)
+        import traceback
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        print("[mt_bubbles] ERROR: the speech bubbles of this page could not be looked for (%s: %s, %s line %d)"
+              % (type(e).__name__, str(e)[:90], os.path.basename(at.filename), at.lineno), flush=True)
+        try:
+            _CACHE[key] = None                             # and not again for every text on it
+        except NameError:
+            pass
         return None
 
 
@@ -343,6 +352,36 @@ def heard(det, boxes):
         if det["silent"][i] and not any(_cover(b, (q[0], q[1], q[2])) > 0.3 for b in boxes):
             out.append(i)
     return without(det, out)
+
+
+def with_signs(det, shapes):
+    """The same with the frames of signs, buttons and names on a map as small bubbles: what stands in one is erased up to
+    the frame and lettered inside it. Without, the frame went with the word (2026-12-27, d 148). shapes: (mask, x, y, box)"""
+    if not det or not shapes:
+        return det
+    res = dict(det, bubbles=list(det["bubbles"]), units=list(det["units"]), exact=list(det["exact"]),
+               silent=list(det.get("silent") or [False] * len(det["bubbles"])), signs=list(det.get("signs") or []))
+    for q in shapes:
+        same = [i for i, b in enumerate(res["bubbles"]) if _shared(q, b) > 0.3 * min(q[0].sum(), b[0].sum())]
+        if same:                                     # found as a bubble already, but only roughly: the frame is the better outline
+            i = same[0]
+            if len(same) == 1 and _shared(q, res["bubbles"][i]) > 0.6 * max(q[0].sum(), res["bubbles"][i][0].sum()):
+                if not res["exact"][i]:
+                    res["bubbles"][i], res["exact"][i] = tuple(q), True
+                    res["units"] = [u for u in res["units"] if u[4] != i] + [tuple(q) + (i, True)]
+                if not is_sign(i, res):
+                    res["signs"].append(tuple(res["bubbles"][i][3]))
+            continue
+        res["units"].append(tuple(q) + (len(res["bubbles"]), True))
+        res["bubbles"].append(tuple(q))
+        res["exact"].append(True)
+        res["silent"].append(False)
+        res["signs"].append(tuple(q[3]))
+    return res
+
+
+def is_sign(i, det):
+    return tuple(det["bubbles"][i][3]) in (det.get("signs") or ())
 
 
 def without(det, out):

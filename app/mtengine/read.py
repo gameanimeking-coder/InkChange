@@ -21,6 +21,8 @@ another line's colours. Here every unit keeps its own lines.
 from __future__ import annotations
 
 import re
+
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -229,6 +231,36 @@ def no_text_of(text):
     return bool(_FILLER.search(t) or len(re.findall("[A-Za-z]", t)) >= 6 or re.fullmatch("[～~ー─―]{6,}", t))
 
 
+def _upright(image, gray, line):
+    """A sideways line that leans, turned upright: 6 of 8 tilted signs were read right so, 4 as they stood (2026-12-27)"""
+    x1, y1, x2, y2 = (int(v) for v in line.xyxy)
+    if not x2 - x1 > 1.1 * (y2 - y1) > 20:
+        return None
+    lean = group.lean(gray, (x1, y1, x2, y2))
+    if abs(lean) < 5:
+        return None
+    import mt_slant
+    row = mt_slant.look(image, (x1, y1, x2, y2), lean)
+    if row is None:
+        return None
+    (a, b, c, d), m = row.box, 4 * mt_slant.ZOOM
+    return Image.fromarray(row.upright(np.ascontiguousarray(image[..., :3]))[max(0, b - m):d + m, max(0, a - m):c + m])
+
+
+# a wide letter by hand in a row falls into its halves: ルミール村 was read ルミール本寸 (2026-12-28, d 045)
+_HALVES = {"木寸": "村", "本寸": "村", "火田": "畑", "日月": "明", "女子": "好", "田丁": "町", "禾火": "秋", "木木": "林", "言舌": "話",
+           "金失": "鉄", "土成": "城", "舟白": "船", "馬尺": "駅", "食反": "飯", "金艮": "銀", "木交": "校", "弓長": "張", "山奇": "崎"}
+
+
+def _whole_letters(text):
+    """Halves put together again where that is better Japanese by the dictionary"""
+    import mt_words
+    for two, one in _HALVES.items():
+        if two in text and mt_words.cost(text.replace(two, one)) <= mt_words.cost(text) - 1:
+            text = text.replace(two, one)
+    return text
+
+
 def _invented(crops, texts, confs, baberu):
     """[0, 1, 2]: readings that are not of any text; 2 = in a bubble neither (a map on a
     table is taken for one). Real lettering says the same when the
@@ -275,6 +307,10 @@ class Reader:
         if not lines:
             return []
         lines = list(lines)
+        # hair beside a column: its box holds letters of the column, and they were read twice (2026-12-28, b 027)
+        drawing = group.beside_text(lines)
+        beside = [tuple(int(v) for v in lines[i].xyxy) for i in sorted(drawing)]
+        lines = [ln for i, ln in enumerate(lines) if i not in drawing]
         # 1-2: direction and 48 px strip per line (sets each line's crop_direction)
         strips = {}
         for i, d in _directions(lines):
@@ -282,7 +318,8 @@ class Reader:
 
         # 3: reading units
         units = []
-        for g in group.linked(lines, range(len(lines)), aspect_tol=1.3, size_tol=2.0,
+        home = group.fields(image)
+        for g in group.linked(lines, range(len(lines)), home, aspect_tol=1.3, size_tol=2.0,
                               char_gap=1.0, char_gap2=3.0):
             for part in group.split(lines, g):
                 ids = list(part)
@@ -299,20 +336,40 @@ class Reader:
 
         # 4: crop each unit upright at natural size, read all at once
         crops = []
+        gray = cv2.cvtColor(np.ascontiguousarray(image[..., :3]), cv2.COLOR_RGB2GRAY)
         for outline, _ids, d in units:
             x, y, w, h = outline.aabb
-            crops.append(Image.fromarray(outline.crop(image, "h", w if d == "h" else h)))
+            turned = _upright(image, gray, outline)
+            outline._mt_turned = turned is not None
+            crops.append(turned or Image.fromarray(outline.crop(image, "h", w if d == "h" else h)))
         texts, confs = (list(v) for v in self.baberu.read_batch(crops, with_confidence=True))
         _banners(crops, texts, confs, self.baberu)
         _long([_column(image, u[0].aabb) if len(u[1]) == 1 else None for u in units], texts, confs, self.baberu)
         _block(image, [[lines[i] for i in ids] for _o, ids, _d in units], texts, confs, self.baberu)
         invented = _invented(crops, texts, confs, self.baberu)
 
+        # what cannot be read together is read piece by piece: a heading and a scrap of the button below it were
+        # nonsense, and the heading stayed Japanese without a word about it (2026-12-27, d 120)
+        # Also what was judged invented: another reader was 0.3 sure of the same nonsense, not 0.1 (2026-12-28)
+        alone = [(k, i) for k, u in enumerate(units) if len(u[1]) > 1 and (confs[k] < min_conf or invented[k]) for i in u[1]]
+        if alone:
+            pieces = [Image.fromarray(lines[i].crop(image, units[k][2], (lines[i].aabb[3] if units[k][2] == "h" else lines[i].aabb[2]))) for k, i in alone]
+            said, sure = (list(v) for v in self.baberu.read_batch(pieces, with_confidence=True))
+            empty = _invented(pieces, said, sure, self.baberu)
+            for (k, i), text, conf, nothing in zip(alone, said, sure, empty):
+                if conf >= max(0.6, confs[k]) and text.strip() and not nothing:
+                    confs[k] = min(confs[k], min_conf / 2)       # the piece speaks for itself, not the nonsense
+                    units.append((lines[i], [i], units[k][2]))
+                    texts.append(text), confs.append(conf), invented.append(nothing)
+        self.unread = beside + [tuple(int(v) for v in u[0].xyxy) for u, conf in zip(units, confs) if conf < min_conf]
+
         # 5: colours per line, confidence per unit
         out = []
         for (outline, ids, _d), text, conf, nothing in zip(units, texts, confs, invented):
             if conf < min_conf or not text.strip():
                 continue
+            if _d == "h":
+                text = _whole_letters(text)
             if _d == "v":
                 text = digits.fix(text, image, [lines[i].xyxy for i in ids])
             kept = []
@@ -332,5 +389,7 @@ class Reader:
             outline.text = _GRANDMA.sub("おばあ", text)
             outline.members = kept
             outline.invented = nothing
+            outline._mt_home = where = home(outline)
+            outline._mt_sign = home.shape(where[0]) if where and where[2] else None
             out.append(outline)
         return out

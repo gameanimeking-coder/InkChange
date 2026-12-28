@@ -100,14 +100,21 @@ def _bands(ink, size):
     return done
 
 
-def _upright(boxes, size):
-    """Columns or rows? In a line the letters stand closer than the lines do."""
+def _upright(boxes, size, sign=None):
+    """Columns or rows? In a line the letters stand closer than the lines do. sign: the ink of writing that leaned. It is
+    a sign more often than a speech, and short: there the stripes decide that showed how it leans (2026-12-28, d 122)"""
     x1, y1, x2, y2 = (boxes[:, i].astype(float) for i in range(4))
     wide, high = x2.max() - x1.min(), y2.max() - y1.min()
     if wide < 1.5 * size:
         return True
     if high < 1.5 * size:
         return wide < 2.2 * size
+    if sign is not None and max(wide, high) > 1.8 * min(wide, high):
+        return bool(high > wide)
+    if sign is not None:
+        z = sign[int(y1.min()):int(y2.max()), int(x1.min()):int(x2.max())]
+        columns, rows = (float((s.astype(float) ** 2).mean() / max(1e-6, s.mean() ** 2)) for s in (z.sum(0), z.sum(1)))
+        return columns > rows
     if wide < 4 * size and high > 0.6 * wide:        # a short block: manga is written downwards
         return True
     # letters of one line stand closer together than the lines do: which neighbour is the nearer one, the
@@ -163,7 +170,7 @@ def lines_of(ink, boxes, x0, y0, where, sure, group=0, straight=False, way=None)
         if tilt:
             out += _turned(ink[y1:y2, x1:x2], part - [x1, y1, x1, y1], tilt, int(x1 + x0), int(y1 + y0), where, sure, group)
             continue
-        up = _upright(part, size) if way is None else way
+        up = _upright(part, size, ink if straight else None) if way is None else way
         # u goes across the lines, v along them. The columns are made by the large letters alone; what is
         # small and stands in one belongs to it (dots, small kana), the rest are reading aids: those beside
         # a column filled the gap to the next, and two columns were one
@@ -715,6 +722,13 @@ def _of_one_hand(lab, parts, gentle=False, light=False):
     return keep
 
 
+def _stroke(q):
+    """Nothing but one long stroke (ーっ at the end of a cry is more): half the outline of a bubble was a column of its own, was joined to the text beside
+    it, and went with it when that was erased (2026-12-28, d 044)"""
+    a, b = sorted((q.box[2] - q.box[0], q.box[3] - q.box[1]))
+    return q.em > 3.5 * a and q.em >= 0.95 * b
+
+
 def _line(m):
     """A stroke of a pen along a ruler: a panel's frame, no letter"""
     ys, xs = np.nonzero(m)
@@ -1137,7 +1151,7 @@ def find(rgb, found=None, drawn=None, sees=None):
         lines += new
     # a stroke is no letter: a panel's line, one point wide
     lines = [q for q in lines if q.aid or q.where == "bubble" or min(q.box[2] - q.box[0], q.box[3] - q.box[1]) >= 5 or q.get("corners")]
-    lines = _joined(lines, owner)
+    lines = [q for q in _joined(lines, owner) if q.aid or q.where == "bubble" or not _stroke(q)]      # joined first: ー and its っ
     usual = [q.em for q in lines if not q.aid and q["score"] > GOOD]
     if len(usual) >= 3:                              # small beside a cry, but as large as the page's speech: a speech, too
         for q in lines:
@@ -1212,7 +1226,7 @@ def again(got, kept):
         owner[y1:y2, x1:x2][ink] = group
         for q in new:
             a, b, c, d = q.box
-            if min(c - a, d - b) < 6 or max(c - a, d - b) < 12:
+            if min(c - a, d - b) < 6 or max(c - a, d - b) < 12 or _stroke(q):
                 continue
             v = measures(gray, page, q)
             own = page[b:d, a:c]
@@ -1241,4 +1255,6 @@ def for_reader(lines, shape):
         pts[:, 0], pts[:, 1] = pts[:, 0].clip(0, w), pts[:, 1].clip(0, h)
         out.append(TextLine(pts.round().astype(np.int64), prob=0.9 if q.where in ("bubble", "reborn") else 0.7))
         out[-1]._mt_again = bool(q.get("again"))
+        out[-1]._mt_seen = float(q.get("seen", 9.0)) if not q.get("corners") else None
+        out[-1]._mt_free = q.where == "free"
     return out

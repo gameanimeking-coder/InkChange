@@ -36,6 +36,7 @@ the engine (see the __main__ self-test at the bottom).
 
 from __future__ import annotations
 
+import mt_trouble
 import mt_fonts
 import mt_moans
 import mt_place
@@ -69,6 +70,7 @@ def _say(msg):
     try:
         print(msg.encode("ascii", "backslashreplace").decode("ascii"))
     except Exception:
+        mt_trouble.note()
         pass
 
 
@@ -303,6 +305,7 @@ def _to_gray(img):
         if got is not None:
             return got
     except Exception:
+        mt_trouble.note()
         key = None
     g = _to_gray_raw(a)
     if key is not None:
@@ -333,6 +336,7 @@ def _flood(gray, seed, tol):
         cv2.floodFill(gray.copy(), m, tuple(seed), 0, tol, tol, flags)
         return m[1:-1, 1:-1] > 0
     except Exception:
+        mt_trouble.note()
         pass
     from collections import deque                      # no-OpenCV fallback
     h, w = gray.shape
@@ -500,6 +504,7 @@ def safe_rect(page, box, *, margin=3.0, tol=28):
             return None
         return (sx1, sy1, sx2, sy2)
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -578,6 +583,7 @@ def _fill_text_holes(filled, tbox):
         # of lettering time on real 2000 px pages). Same pixels filled.
         return filled | np.isin(lab, fill)
     except Exception:
+        mt_trouble.note()
         return filled
 
 
@@ -1098,6 +1104,7 @@ def _make_glyph_filter(font_path):
         try:                    # plain letters too: some fonts lack "~" or "-"
             kept = mt_fonts.drawable(font_path, text)
         except Exception:
+            mt_trouble.note()
             return text
         return _SPACE_RE.sub(" ", kept).strip()
 
@@ -1544,6 +1551,7 @@ def find_hearts(orig, box, pad=0.1, letters=True, black=True):
     try:
         import cv2
     except Exception:
+        mt_trouble.note()
         return []
     a = np.asarray(orig)
     H, W = a.shape[:2]
@@ -1667,6 +1675,7 @@ def engine_mask(original, inpainted):
                              np.ones((5, 5), np.uint8)) > 0
         return d
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -1738,6 +1747,7 @@ def _outline_incursion(o, ink, near, core, fs0):
             return None
         return cv2.dilate(prot.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -1763,6 +1773,7 @@ def _letter_like(o, cols):
             ok |= np.abs(o16 - np.array(tuple(c)[:3], np.int16)).max(axis=2) <= 60
         return ok
     except Exception:
+        mt_trouble.note()
         return np.ones(o.shape[:2], bool)
 
 
@@ -1792,6 +1803,7 @@ def _far_dark(o, colors, fs0):
             return None
         return cv2.dilate(far.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -2051,6 +2063,7 @@ def erase_letters_only(img_inpainted, original, blocks, keep_boxes=()):
                     sub[art] = o[art]
         return page, restored
     except Exception:
+        mt_trouble.note()
         return img_inpainted, 0
 
 
@@ -2080,6 +2093,7 @@ def _tb_lines(tb):
             out.append((int(p[:, 0].min()), int(p[:, 1].min()),
                         int(p[:, 0].max()), int(p[:, 1].max())))
     except Exception:
+        mt_trouble.note()
         pass
     return out
 
@@ -2136,6 +2150,7 @@ def _closed_bubble(o8, box, fs):
         inside = cv2.erode(inside.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
         return inside, ox, oy
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -2193,6 +2208,62 @@ _SPEECH_END = re.compile(r"[。．.！!？?…‥」』〜～~♪♥♡ッっー
 _LETTER = re.compile(r"[ぁ-ゖァ-ヺ一-龯々A-Za-z0-9０-９]")
 
 
+def text_parts(original, box, det, colour, letters):
+    """The columns of ONE block of text that stands in two parts of a bubble, one over the other, by part, top first:
+    [[column, ...], ...]; None when it is one text that only runs through the waist.
+
+    Our own finder hands a bubble's text over as one block, and split by its columns every one of 18 such blocks in a book
+    counted as one part: the upper lobe stayed empty, and すまない！ was not even read (2026-12-28). There is a pause where
+    the bubble is narrow: a band without a letter, at least half a letter high. letters: how many the block has."""
+    import cv2
+    import mt_bubbles
+    page = np.asarray(original)[..., :3]
+    H, W = page.shape[:2]
+    x1, y1, x2, y2 = max(0, int(box[0])), max(0, int(box[1])), min(W, int(box[2])), min(H, int(box[3]))
+    units = sorted((u for u in det["units"] if mt_bubbles._cover(box, u) >= 0.12), key=lambda u: -mt_bubbles._cover(box, u))[:2]
+    if len(units) < 2 or x2 - x1 < 8 or y2 - y1 < 16:
+        return None
+    size = 0.85 * ((x2 - x1) * (y2 - y1) / max(1, letters)) ** 0.5
+    units.sort(key=lambda u: int(u[2]))
+    here = np.zeros((H, W), bool)
+    for u in units:
+        m = (np.asarray(u[0]) > 0)[:H - int(u[2]), :W - int(u[1])]
+        here[int(u[2]):int(u[2]) + m.shape[0], int(u[1]):int(u[1]) + m.shape[1]] |= m
+    here = here[y1:y2, x1:x2]
+    if here.sum() < 100:
+        return None
+    waist = sorted((int(units[1][2]), int(units[0][2]) + np.asarray(units[0][0]).shape[0]))
+    paper = np.median(page[y1:y2, x1:x2][here], axis=0)
+    ink = (np.abs(page[y1:y2, x1:x2].astype(np.int16) - paper).max(axis=2) > 90) & here
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+    # what touches the edge of the bubble is its outline, or a drawn sound that reaches in
+    edge = np.unique(lab[cv2.dilate((~here).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0])
+    ours = [i for i in range(1, n) if st[i][4] >= 6 and i not in set(edge.tolist())]
+    clean = np.isin(lab, ours)
+    rows = clean.any(axis=1)
+    best, start = None, None
+    for y, filled in enumerate([*rows, True]):
+        if not filled and start is None:
+            start = y
+        elif filled and start is not None:
+            high, mid = y - start, y1 + (start + y) / 2
+            if (start > 0 and y < len(rows) and high >= 0.5 * size and waist[0] - 1.6 * size <= mid <= waist[1] + 1.6 * size
+                    and (best is None or high > best[0])):
+                best = (high, start, y)
+            start = None
+    if best is None or min(rows[:best[1]].sum(), rows[best[2]:].sum()) < 0.5 * size:
+        return None
+    out = []
+    for a, b in ((0, best[1]), (best[2], len(rows))):
+        own = page.copy()
+        own[y1:y2, x1:x2][~clean] = paper          # nothing but these letters, on paper
+        ys, xs = np.nonzero(clean[a:b])
+        tight = (x1 + int(xs.min()), y1 + a + int(ys.min()), x1 + int(xs.max()) + 1, y1 + a + int(ys.max()) + 1)
+        cols = ink_columns(own, tight, colour) or []
+        out.append([tuple(int(v) for v in _tight_column(own, q, colour)) for q in cols] if len(cols) > 1 else [tight])
+    return out
+
+
 async def split_shapes(original, regions, ocr, quad_cls, block_cls):
     """Split blocks into their separate speeches BEFORE translation.
 
@@ -2214,6 +2285,7 @@ async def split_shapes(original, regions, ocr, quad_cls, block_cls):
             import mt_bubbles
             det = mt_bubbles.detect(original)
         except Exception:
+            mt_trouble.note()
             det = None
     out = []
     for tb in regions or []:
@@ -2230,6 +2302,7 @@ async def split_shapes(original, regions, ocr, quad_cls, block_cls):
                         try:
                             _fc = tuple(int(v) for v in np.asarray(tb.get_font_colors()[0]).reshape(-1)[:3])
                         except Exception:
+                            mt_trouble.note()
                             _fc = None
                     _cols = ink_columns(original, _ln[0], _fc)
                     if _cols and len(_cols) >= 2:
@@ -2237,6 +2310,10 @@ async def split_shapes(original, regions, ocr, quad_cls, block_cls):
                                for c in _cols]
                         _from_ink = True
                 groups = mt_bubbles.split_lines(_ln, det)
+                if not groups and len(_tb_lines(tb)) == 1:
+                    groups = text_parts(original, _tb_lines(tb)[0], det, _fc if _from_ink else None,
+                                        len("".join((getattr(tb, "text", "") or "").split())))
+                    _ln, _from_ink = ([q for g in groups for q in g], False) if groups else (_ln, _from_ink)
                 if groups and _from_ink:
                     # a column read from the ink still spans the whole old
                     # line's height; the lobe it belongs to ends where its
@@ -2250,11 +2327,13 @@ async def split_shapes(original, regions, ocr, quad_cls, block_cls):
                          % ((getattr(tb, "text", "") or "")[:20], len(_ln), _ln,
                             [mt_bubbles.unit_of(b, det, need=0.4) for b in _ln]))
             except Exception:
+                mt_trouble.note()
                 groups = None
         if not groups:
             try:
                 groups = shape_groups(original, tb)
             except Exception:
+                mt_trouble.note()
                 groups = None
         if not groups:
             out.append(tb)
@@ -2265,6 +2344,7 @@ async def split_shapes(original, regions, ocr, quad_cls, block_cls):
             try:
                 _f, _b = tb.get_font_colors()
             except Exception:
+                mt_trouble.note()
                 _f, _b = (0, 0, 0), (255, 255, 255)
             fg = tuple(int(v) for v in np.asarray(_f).reshape(-1)[:3])
             bg = tuple(int(v) for v in np.asarray(_b).reshape(-1)[:3])
@@ -2359,14 +2439,17 @@ async def split_shapes(original, regions, ocr, quad_cls, block_cls):
     return out
 
 
-def _own_bubble(tb, original):
+def _own_bubble(tb, original, found=None):
     """(mask, x, y, box) of the bubble holding text block `tb`, or None."""
     try:
         import mt_bubbles
-        det = mt_bubbles.detect(np.asarray(original)[..., :3])        # remembered from before
+        # found: of this page, once. Asked with the picture alone it was looked for again for every text on some pages:
+        # 28 of 36 seconds (2026-12-28)
+        det = found if found is not None else mt_bubbles.detect(np.asarray(original)[..., :3])
         i = mt_bubbles.bubble_of(tuple(int(v) for v in tb.xyxy), det)
         return det["bubbles"][i] if i is not None else None
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -2400,6 +2483,7 @@ def sweep_specks(page, original, lines, colour, vertical=True, within=None):
             got = [c[4] for c in ruby.columns(was, vertical)]
             size = min(size, float(np.median(got))) if got else min(size, 60 * max(H, W) / 1400.0)
         except Exception:
+            mt_trouble.note()
             pass
         g = int(size) + 4
         X, Y, X2, Y2 = max(0, x1 - g), max(0, y1 - g), min(W, x2 + g), min(H, y2 + g)
@@ -2422,6 +2506,7 @@ def sweep_specks(page, original, lines, colour, vertical=True, within=None):
             for *_b, m in find_hearts(original, (X, Y, X2, Y2), pad=2):
                 hearts |= m[Y:Y2, X:X2]
         except Exception:
+            mt_trouble.note()
             pass
         right, up = (0.6, 0.35) if vertical else (0.35, 0.6)
         gone = np.zeros(mark.shape, bool)
@@ -2476,6 +2561,7 @@ def uncertain_region(tb, original=None):
     try:
         p = float(getattr(tb, "_mt_prob", getattr(tb, "prob", 1.0)))
     except Exception:
+        mt_trouble.note()
         return False
     # (A bubble test was tried and rejected: sound effects here are drawn
     # with a white outline that floods exactly like a bubble. On book 2 the
@@ -2586,6 +2672,7 @@ def keep_hearts(img_inpainted, original, regions, movable=None, room=None):
             kept += len(hs)
         return page, kept
     except Exception:
+        mt_trouble.note()
         return img_inpainted, 0
 
 
@@ -2792,6 +2879,7 @@ def _tight_column(original, box, colour=None):
         a, b = max(runs, key=lambda t: int(per[t[0]:t[1] + 1].sum()))
         return (x1, y1 + a, x2, y1 + b + 1)
     except Exception:
+        mt_trouble.note()
         return box
 
 
@@ -2849,6 +2937,7 @@ def ink_columns(original, box, colour=None):
             return []
         return cols if len(cols) >= 2 else []
     except Exception:
+        mt_trouble.note()
         return []
 
 
@@ -3077,10 +3166,12 @@ def merge_fragments(regions, page=None):
                         got = measure_balloon(page, box)
                         m.balloon_box, m.balloon_area = got if got else (None, None)
                     except Exception:
+                        mt_trouble.note()
                         pass
                     try:
                         m.safe_box = safe_rect(page, box)
                     except Exception:
+                        mt_trouble.note()
                         pass
                 regions[i] = m
                 del regions[j]
@@ -3195,6 +3286,7 @@ def _pick_font(font_path):
             try:
                 cache[size] = mt_fonts.load(font_path, size)
             except Exception:
+                mt_trouble.note()
                 cache[size] = ImageFont.load_default()
         return cache[size]
     return load
@@ -3210,6 +3302,7 @@ def _make_measure(draw):
                 x0, y0, x1, y1 = draw.textbbox((0, 0), mt_fonts.lively(font, text), font=font)
                 got = (x1 - x0), (y1 - y0)
             except Exception:
+                mt_trouble.note()
                 got = (len(text) * 8, 12)
             known[(font, text)] = got
         return got
@@ -3222,6 +3315,7 @@ _STACK_GAP = 0.10
 try:
     CLEARANCE = float(os.environ.get("MT_TS_CLEARANCE", "0.35"))
 except Exception:
+    mt_trouble.note()
     CLEARANCE = 0.35
 
 
@@ -3243,6 +3337,7 @@ def paper_mask(gray, box, tol=28, reach=1.2):
     try:
         import cv2
     except Exception:
+        mt_trouble.note()
         return None
     H, W = gray.shape
     x1, y1, x2, y2 = (int(v) for v in box)
@@ -3297,6 +3392,7 @@ def _true_paper(pm, orig_rgb, orig_hsv, orig_gray, fg=None):
         filled = ff[1:-1, 1:-1] != 2              # good + every enclosed hole
         return (mask & filled), ox, oy
     except Exception:
+        mt_trouble.note()
         return pm
 
 
@@ -3308,6 +3404,7 @@ def _absdiff_max(a, b):
                         np.ascontiguousarray(np.asarray(b)[..., :3], np.uint8))
         return d.max(axis=2)
     except Exception:
+        mt_trouble.note()
         return np.abs(np.asarray(a)[..., :3].astype(np.int16)
                       - np.asarray(b)[..., :3].astype(np.int16)).max(axis=2)
 
@@ -3346,6 +3443,7 @@ def _slot_on_paper(gray, r):
             return r.slot_box
         return (sx1, ny1, sx2, ny2)
     except Exception:
+        mt_trouble.note()
         return r.slot_box
 
 
@@ -3610,6 +3708,7 @@ def shaped_layout(text, pm, cx, cy, size, load_font, measure, gap_ratio, pad,
     try:
         import cv2
     except Exception:
+        mt_trouble.note()
         return None
     mask, ox, oy = pm
     # id() alone can be reused by a NEW mask once the old one is freed
@@ -4112,6 +4211,7 @@ def typeset_page(img_rgb, regions, font_path, *,
                 orig_gray = _to_gray(_o)
                 orig_rgb = _o
         except Exception:
+            mt_trouble.note()
             orig_hsv = None
 
     placed = []                 # (region, line box) of everything lettered so far
@@ -4814,6 +4914,7 @@ def typeset_page(img_rgb, regions, font_path, *,
             try:
                 bx0, by0, bx1_, by1_ = draw.textbbox((0, 0), ln, font=font)
             except Exception:
+                mt_trouble.note()
                 bx0, by0 = 0, 0
                 bx1_, by1_ = measure(ln, font)
             lh = by1_ - by0
@@ -4846,6 +4947,7 @@ def _engine_balloon(tb, original_img):
         return ((int(xyxy[0] + xs.min()), int(xyxy[1] + ys.min()),
                  int(xyxy[0] + xs.max()), int(xyxy[1] + ys.max())), nz)
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -4895,6 +4997,7 @@ def _true_ink(tb, original_img):
             return None
         return tuple(int(v) for v in np.median(cols.astype(np.float32), axis=0))
     except Exception:
+        mt_trouble.note()
         return None
 
 
@@ -4923,11 +5026,13 @@ def _region_from_textblock(tb, page_img=None, original_img=None, mode="flood"):
                     fg = tuple(int(v) for v in ink)
                     bg = (255, 255, 255)
             except Exception:
+                mt_trouble.note()
                 pass
         if getattr(tb, "_mt_fg", None):            # the ink itself, see _true_ink
             fg = tuple(int(c) for c in tb._mt_fg)
             bg = (255, 255, 255)
     except Exception:
+        mt_trouble.note()
         fg, bg = (0, 0, 0), (255, 255, 255)
 
     found = None
@@ -4939,6 +5044,7 @@ def _region_from_textblock(tb, page_img=None, original_img=None, mode="flood"):
             try:
                 found = measure_balloon(page_img, (x1, y1, x2, y2))
             except Exception:
+                mt_trouble.note()
                 found = None
     balloon_box, balloon_area = found if found else (None, None)
     safe = None
@@ -5192,6 +5298,7 @@ def shorten_sounds(img, regions, font_path, kw, original=None):
                     break
             r.text = best[1] if best[0] >= max(gain * first, first + (2 if gain > 1.1 else 1)) else was
         except Exception:
+            mt_trouble.note()
             r.text = was
         if r.text != was:
             changed.append((r, was))
@@ -5465,6 +5572,7 @@ def render_regions(page_png, regions_json, font_path, out_png, **opts):
         try:
             got = measure_balloon(img, r.box)
         except Exception:
+            mt_trouble.note()
             pass
         if got:
             r.balloon_box, r.balloon_area = got
@@ -5586,6 +5694,7 @@ def page_check(before, after, regions, report, bub=None, original=None,
                     import cv2
                     core = cv2.erode(core, np.ones((k, k), np.uint8))
                 except Exception:
+                    mt_trouble.note()
                     pass
                 core = core > 0
                 n = int(core.sum())
@@ -5616,6 +5725,7 @@ def page_check(before, after, regions, report, bub=None, original=None,
                 notes.append("%d bubble(s) left in Japanese on purpose (sound effect "
                              "or unsure read): at %s" % (len(kept), _at(kept)))
     except Exception as e:
+        mt_trouble.note()
         notes.append("check failed (%s)" % e)
     return notes
 
@@ -5631,13 +5741,15 @@ def _report_check(notes):
 
 
 def render_from_engine(img_inpainted, text_regions, font_path,
-                       original_img=None, sounds=(), **opts):
+                       original_img=None, sounds=(), ready=None, **opts):
     """Entry point used by the engine patch.
 
     img_inpainted : RGB numpy array with the original text already erased
     text_regions  : list of engine TextBlock objects
+    ready         : mask of what is finished already (mt_slant): it stays as it comes in
     Returns an RGB numpy array. Never raises - the caller falls back.
     """
+    _came = np.array(img_inpainted) if ready is not None else None
     mode = str(os.environ.get("MT_TS_BALLOON", "flood")).lower()
     _skip = []
     # THE REAL BUBBLES (mt_bubbles, 2026-10-28) instead of guessing them back
@@ -5654,6 +5766,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
             import mt_bubbles
             _bub = mt_bubbles.detect(original_img)
         except Exception:
+            mt_trouble.note()
             _bub = None
         if _bub is not None:
             if _flag("MT_TS_DEBUG", "1"):
@@ -5664,6 +5777,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
                 try:
                     _bx = tuple(int(v) for v in tb.xyxy)
                 except Exception:
+                    mt_trouble.note()
                     _keep_tb.append(tb)
                     continue
                 if mt_bubbles.is_free_text(_bx, _bub):
@@ -5712,6 +5826,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
                              % (float(getattr(tb, "_mt_prob", getattr(tb, "prob", 0))), (getattr(tb, "text", "") or "")[:30]))
                     continue
                 except Exception:
+                    mt_trouble.note()
                     pass
             keep.append(tb)
         text_regions = keep
@@ -5729,6 +5844,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
             try:
                 cols = list(tb.get_font_colors())
             except Exception:
+                mt_trouble.note()
                 cols = []
             if getattr(tb, "_mt_fg", None):
                 cols = [tuple(tb._mt_fg)]
@@ -5739,9 +5855,11 @@ def render_from_engine(img_inpainted, text_regions, font_path,
                     lb.append((int(p[:, 0].min()), int(p[:, 1].min()),
                                int(p[:, 0].max()), int(p[:, 1].max())))
             except Exception:
+                mt_trouble.note()
                 try:
                     lb = [tuple(int(v) for v in tb.xyxy)]
                 except Exception:
+                    mt_trouble.note()
                     lb = []
             _blocks.append((lb, cols, int(getattr(tb, "font_size", 30) or 30)))
         _pad = []
@@ -5759,7 +5877,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
         # with that grey; it is meant for text whose bubble is not known.
         try:
             for tb in text_regions or []:
-                bub_ = _own_bubble(tb, original_img)
+                bub_ = _own_bubble(tb, original_img, _bub)
                 if bub_ is None or getattr(tb, "_mt_on_art", False):
                     continue
                 m_, x_, y_ = bub_[:3]
@@ -5822,8 +5940,9 @@ def render_from_engine(img_inpainted, text_regions, font_path,
                     ls_ = _tb_lines(tb)
                     swept += sweep_specks(img_inpainted, original_img, ls_, fg_,
                                           (ls_[0][3] - ls_[0][1]) >= (ls_[0][2] - ls_[0][0]),
-                                          within=_own_bubble(tb, original_img))
+                                          within=_own_bubble(tb, original_img, _bub))
                 except Exception:
+                    mt_trouble.note()
                     pass
             if swept and _flag("MT_TS_DEBUG", "1"):
                 _say("[mt_typeset] swept %d px of furigana and brackets left beside the text" % swept)
@@ -5836,6 +5955,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
                 tb, page_img=img_inpainted, original_img=original_img,
                 mode=mode)
         except Exception:
+            mt_trouble.note()
             continue
         base.halo = float(getattr(tb, "_mt_halo", 0) or 0)      # mask.erase measured it
         base.on_art = bool(getattr(tb, "_mt_on_art", False))
@@ -5859,6 +5979,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
                         lb, _texts, vert = _cols, [], True
                 secs = split_sections(lb, _texts, base.text, vertical=vert)
             except Exception:
+                mt_trouble.note()
                 secs = None
         if getattr(tb, "_mt_nomerge", False):
             # split off because it is a DIFFERENT bubble: never glued back,
@@ -5870,6 +5991,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
         try:
             base.line_boxes = [list(b) for b in _tb_lines(tb)]
         except Exception:
+            mt_trouble.note()
             pass
         if getattr(tb, "_mt_outside", False):
             base.outside = True
@@ -5886,6 +6008,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
                     r.balloon_box, r.balloon_area = got
                 r.safe_box = safe_rect(img_inpainted, box)
             except Exception:
+                mt_trouble.note()
                 pass
             r.section = True
             bw_, bh_ = box[2] - box[0], box[3] - box[1]
@@ -5897,6 +6020,9 @@ def render_from_engine(img_inpainted, text_regions, font_path,
             regions.append(r)
         if _flag("MT_TS_DEBUG", "1"):
             _say("[mt_typeset] split one block into %d separate speeches" % len(secs))
+    if ready is not None:                      # the steps above brought the Japanese back there
+        img_inpainted = np.array(img_inpainted, copy=True)
+        img_inpainted[ready] = _came[ready]
     if not regions:
         _report_check(page_check(img_inpainted, img_inpainted, [], [], _bub,
                                  original_img, _skip))
@@ -6018,6 +6144,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
         try:
             return cast(float(os.environ.get(name, default) or default))
         except Exception:
+            mt_trouble.note()
             return cast(default)
 
     fill = _num("MT_FILL", 0.80)
@@ -6038,6 +6165,7 @@ def render_from_engine(img_inpainted, text_regions, font_path,
         if min_font > 0 and _ph > 1800 and _flag("MT_TS_SCALE_MIN", "1"):
             min_font = int(round(min_font * _ph / 1800.0))
     except Exception:
+        mt_trouble.note()
         pass
     if _flag("MT_TS_STACK_PARTS", "1"):
         for i_, j_ in pairs:

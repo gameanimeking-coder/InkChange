@@ -93,10 +93,122 @@ def groups(items, pairs):
     return out
 
 
-def linked(lines, ids, **rule):
+def linked(lines, ids, home=None, **rule):
+    """home: fields(image) of the page. What stands in a frame of its own belongs to nothing outside it"""
     ids = list(ids)
+    own = {i: home(lines[i]) for i in ids} if home else {}
     return groups(ids, [(u, v) for u, v in itertools.combinations(ids, 2)
-                        if can_join(lines[u], lines[v], **rule)])
+                        if not (home and apart(own[u], own[v])) and can_join(lines[u], lines[v], **rule)])
+
+
+def _drawing_beside(a, b):
+    """Outside the bubbles: the eyes see plain writing in one, and hardly half as much in the other. Hair and the edges of
+    books stood beside a column, were joined to it, moved its English away and were erased with it (2026-12-28, b 016 and
+    b 027). read.py leaves it as drawn"""
+    p, q = getattr(a, "_mt_seen", None), getattr(b, "_mt_seen", None)
+    if p is None or q is None or max(p, q) < 4:
+        return False
+    weak, strong = (a, b) if p < q else (b, a)
+    if not getattr(weak, "_mt_free", True):          # what stands in a bubble is writing
+        return False
+    # beside speech in a bubble it is the bubble's own outline (Z 099); a small aside there is seen better than that
+    return min(p, q) < (0.58 * max(p, q) if getattr(strong, "_mt_free", True) else 1.5)
+
+
+def beside_text(lines):
+    """The numbers of the lines that are a piece of the drawing right beside plain writing. What stands between two
+    columns of it is the long stroke of a cry (いうことをきけーっ, d 090): the drawing begins at the outside"""
+    out = set()
+    for a, b in itertools.combinations(range(len(lines)), 2):
+        if _drawing_beside(lines[a], lines[b]) and lines[a].gap_to(lines[b]) < 0.6 * min(lines[a].font_size, lines[b].font_size):
+            out.add(a if lines[a]._mt_seen < lines[b]._mt_seen else b)
+    for i in list(out):
+        x, y, w, h = lines[i].aabb
+        near = [q.aabb for k, q in enumerate(lines) if k not in out and (getattr(q, "_mt_seen", None) or 0) >= 3 and lines[i].gap_to(q) < 0.6 * q.font_size
+                and min(y + h, q.aabb[1] + q.aabb[3]) > max(y, q.aabb[1])]
+        if any(q[0] + q[2] / 2 < x + 0.2 * w for q in near) and any(q[0] + q[2] / 2 > x + 0.8 * w for q in near):
+            out.discard(i)
+    return out
+
+
+def apart(a, b):
+    """Two texts on two pieces of paper, one of them a frame. On the same paper they are never parted: a bubble is one"""
+    return a is not None and b is not None and a[0] != b[0] and (a[1] or b[1])
+
+
+def fields(image):
+    """-> what tells for a line (the piece of paper it stands on, is that a frame?, is it hardly larger than the line: a
+    sign?), or None. The button of a menu, a name on a map: three lines of a menu were one text, and its translation lay
+    across all of them (2026-12-27, d 120)"""
+    import cv2
+    gray = np.asarray(image)
+    gray = gray if gray.ndim == 2 else cv2.cvtColor(gray[..., :3].astype(np.uint8), cv2.COLOR_RGB2GRAY)
+    n, lab, st, _ = cv2.connectedComponentsWithStats((gray > 150).astype(np.uint8), connectivity=4)
+    smooth = {}
+
+    def even(k):
+        """A frame has a smooth outline; the white rim of an outlined word follows its letters"""
+        if k not in smooth:
+            x, y, w, h = (int(v) for v in st[k][:4])
+            edge, _ = cv2.findContours((lab[y:y + h, x:x + w] == k).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            edge = max(edge, key=cv2.contourArea)
+            smooth[k] = cv2.contourArea(edge) / max(1.0, cv2.contourArea(cv2.convexHull(edge)))
+        return smooth[k] >= 0.93
+
+    def home(line):
+        x1, y1, x2, y2 = (int(round(v)) for v in line.xyxy)
+        x1, y1 = max(0, x1), max(0, y1)
+        part = lab[y1:y2, x1:x2]
+        if not part.size:
+            return None
+        seen = np.bincount(part.ravel())
+        seen[0] = 0
+        k = int(seen.argmax())
+        if seen[k] < 0.3 * part.size:
+            return None
+        x, y, w, h = (int(v) for v in st[k][:4])
+        em = min(line.font_size, 0.8 * max(x2 - x1, y2 - y1)) if len(getattr(line, "members", ())) < 2 else line.members[0].font_size
+        room = (x1 - x, y1 - y, x + w - x2, y + h - y2)
+        # paper all round, and not half a panel; a frame is filled with paper, the paper between hair is none
+        if min(room) < -0.1 * em or w * h > 9 * (x2 - x1) * (y2 - y1) + 40 * em * em or int(st[k][4]) < 0.45 * w * h:
+            return k, False, False
+        if max(min(room[0], room[2]), min(room[1], room[3])) < 0.3 * em and not even(k):
+            return k, False, False
+        return k, True, w * h < 5 * (x2 - x1) * (y2 - y1)
+
+    def shape(k):
+        """The frame's inside, letters and all -> (mask, x, y, box) like a bubble of mt_bubbles"""
+        x, y, w, h = (int(v) for v in st[k][:4])
+        edge, _ = cv2.findContours((lab[y:y + h, x:x + w] == k).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        inside = np.zeros((h, w), np.uint8)
+        cv2.drawContours(inside, [max(edge, key=cv2.contourArea)], -1, 1, -1)
+        return inside > 0, x, y, (x, y, x + w, y + h)
+    home.shape = shape
+    return home
+
+def lean(gray, box):
+    """How far a sideways line leans, in degrees, by its ink alone: turned upright its rows are sharpest. Of 490 sideways
+    lines of a book the tilted signs were 3.8 times as sharp and more, sounds and scraps of drawing below 3 (2026-12-27)"""
+    import cv2
+    x1, y1, x2, y2 = (int(v) for v in box)
+    part = gray[max(0, y1):y2, max(0, x1):x2]
+    if min(part.shape[:2]) < 10:
+        return 0.0
+    z = min(1.0, 160 / max(part.shape))
+    part = cv2.resize(part, None, fx=z, fy=z, interpolation=cv2.INTER_AREA)
+    ink = part <= cv2.threshold(part, 0, 255, cv2.THRESH_OTSU)[0]
+    ys, xs = np.nonzero(~ink if ink.mean() > 0.5 else ink)
+    if not len(ys):
+        return 0.0
+    sharp = {}
+    for a in range(-24, 25, 2):
+        row = ys * np.cos(np.radians(a)) - xs * np.sin(np.radians(a))
+        # rows one pixel high, smoothed: with rows of 1.5 the whole numbers of an upright line fell in ones and twos, and
+        # every line looked upright
+        rows = np.convolve(np.bincount(np.round(row - row.min()).astype(int)), (0.25, 0.5, 0.25))
+        sharp[a] = float((np.diff(rows, prepend=0, append=0) ** 2).sum())
+    best = max(sharp, key=sharp.get)
+    return float(best) if sharp[best] > 3 * sharp[0] else 0.0
 
 
 def split(lines, ids, gamma=0.5, sigma=2.0):
@@ -158,9 +270,15 @@ def majority(lines, ids, break_ties_by_shape=False):
 
 
 def reading_sorted(lines, ids, direction):
-    """Rows top to bottom, columns right to left (by centre); two pieces of one column from its top."""
+    """Rows top to bottom, columns right to left (by centre); two pieces of one column from its top, two of one row from its left."""
     if direction == "h":
-        return sorted(ids, key=lambda i: lines[i].centroid[1])
+        out = []
+        for i in sorted(ids, key=lambda i: lines[i].centroid[1]):
+            at = len(out)
+            while at and _before(lines[i], lines[out[at - 1]]):
+                at -= 1
+            out.insert(at, i)
+        return out
     out = []
     for i in sorted(ids, key=lambda i: -lines[i].centroid[0]):
         at = len(out)
@@ -168,6 +286,12 @@ def reading_sorted(lines, ids, direction):
             at -= 1
         out.insert(at, i)
     return out
+
+
+def _before(a, b):
+    """a stands left of b in the same row: on a tilted button （小） stands a little higher and came before 民家"""
+    (x1, y1, x2, y2), (u1, v1, u2, v2) = a.xyxy, b.xyxy
+    return min(y2, v2) - max(y1, v1) > 0.4 * min(y2 - y1, v2 - v1) and x2 <= u1 + 0.3 * min(a.font_size, b.font_size)
 
 
 def _above(a, b):

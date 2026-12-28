@@ -21,6 +21,7 @@ Ink, because most manga is drawn with it. Change, because the words are changed 
 - Windows may say "Windows protected your PC", because the app is not signed (a signature costs money every year). Click **More info**, then **Run anyway**. The SHA-256 of both files stands beside the download.
 - The built-in translator is one more download of 5.4 GB, once. After that no internet is needed.
 - It needs Windows 10 or 11 and a graphics card with Vulkan: AMD, NVIDIA or Intel. It has been tried on one PC so far, with a Radeon RX 6800 XT. If it does not run on yours, please [open an issue](https://github.com/gameanimeking-coder/InkChange/issues).
+- **Memory:** at the first start the app looks at your PC and suggests how much it may use; you can change both under Options, Speed. The smallest setting is 2 GB of graphics memory and 2 GB of RAM: one part at a time is loaded. We measured each part on a PC with 32 GB; on one that really has so little it has not been tried, and with an old hard disk it will be slow.
 - **Updates take seconds.** The app tells you when there is a new version and fetches only the files that changed.
 
 ## What it does
@@ -45,7 +46,7 @@ Everything else is in Options, out of the way until you want it:
 
 ## What we built ourselves
 
-About 35,000 lines of Python. No PyTorch, no CUDA, no ROCm: all models run through Vulkan.
+About 42,000 lines of Python, tests included. No PyTorch, no CUDA, no ROCm: all models run through Vulkan.
 
 | Part | What it does |
 |---|---|
@@ -58,7 +59,7 @@ About 35,000 lines of Python. No PyTorch, no CUDA, no ROCm: all models run throu
 | **InkChange Font** | Our own comic font in four widths, Latin and Russian. Drawn by code. |
 | **Window, installer, updater** | Made for people who just want to read. The rest is in Options. |
 
-The models that read, redraw artwork and translate, and the one QIC is built on, were made by others. All of them, with their licences, are in [THIRD-PARTY.md](THIRD-PARTY.md). Thank you.
+The models that read, redraw artwork and translate, and the one QIC is built on, were made by others. Since 2.1 the reader and the painter are ones we trained further ourselves, on lettering and drawings made by our own code, not on anyone's manga. All of them, with their licences, are in [THIRD-PARTY.md](THIRD-PARTY.md). Thank you.
 
 ### InkChange Lines
 
@@ -72,7 +73,7 @@ The idea came from watching how a page is built, not from a paper. Lines like th
 
 ## What still goes wrong
 
-This is version 2.0, made by one person with AI coding assistants, and tried on one PC. Expect faults. These are the ones we know:
+This is version 2.1, made by one person with AI coding assistants, and tried on one PC. Expect faults. These are the ones we know:
 
 - **Crowded pages.** In books full of tiny bubbles about **one text in four** still has some flaw by our strict check: letters too small, too close to a line, or over the drawing. In a book with normal bubbles it is about one in twelve.
 - **Invented sentences.** The reading AI can not say "there is nothing here". Shown a blank sheet, it answers with a sentence and is 83% sure of it. Up to version 1.0.2 a dotted wall could be taken for a bubble, and then a sentence stood where the artist wrote none:
@@ -87,13 +88,14 @@ This is version 2.0, made by one person with AI coding assistants, and tried on 
 - **Repairs you can see.** Strong dotted grey under a text can come out too dark or a little soft.
 - **Sounds** drawn into the artwork stay Japanese. That is on purpose, but it means a page is not fully translated.
 - **The translation itself.** The built-in AI is small. It gets jokes, and who is speaking, wrong. Do not take it for a professional translation. A big AI of your choice does better, but costs money and sends the text to its maker.
+- **Magazine pages.** Advertisements, contents and prize pages with print in all directions come out badly. Running titles are translated although they should stay, and letters with a dark glow leave a grey trace.
 - **Panels.** On pages without clear frames the reading order can be wrong.
 - **NVIDIA and Intel cards:** the app is made for them, but it has **never run on a real one**. We only made our AMD card act weaker: no half precision, like the GTX 10 series, and memory blocks of 1 GB, like Intel chips. That worked. If you have such a card, please [tell us](https://github.com/gameanimeking-coder/InkChange/issues) how it goes, also when it works. Options, About, **Copy the Details** gives you what to paste.
-- **Not tried:** Windows 10, and every manga that is not one of our four test books.
+- **Not tried:** Windows 10, and every manga that is not one of our four test books or the magazine below.
 
 - **Text outside the bubbles.** Since 2.0 our own code finds the text. In bubbles it is about as good as the model before; outside them it misses some, mostly ornate lettering and words drawn large into the picture (numbers below). What is missed stays Japanese.
 
-**The plan:** replace the borrowed parts with our own code, one after the other. Panels, speech bubbles, the text finder and a part of the eraser are done. Still borrowed: the reader, the painter for artwork, and the translator. The translator will stay borrowed; a language model of our own is out of reach. Most of the small lettering is a fault in our own code, and ours to fix. This is a plan, not a promise.
+**The plan:** replace the borrowed parts with our own code, one after the other. Panels, speech bubbles, the text finder and a part of the eraser are done. The reader and the painter for artwork started from other people's models, and we trained them further. The translator is still as others made it. Next, in 2.5, it is to be told much more about the page: so far it sees one page's lines without knowing who speaks. Most of the small lettering is a fault in our own code, and ours to fix. This is a plan, not a promise.
 
 If a page comes out badly, [tell us](https://github.com/gameanimeking-coder/InkChange/issues). Say which page, but please do not upload whole books.
 
@@ -109,9 +111,21 @@ New in 2.0. The list was made with the trained finder it replaced, so a line tha
 
 New in 2.0. Letters were written over artwork without text and erased again. On dots and dense drawing LaMa does all the work, so nothing changes there.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_reader_dark.svg"><img src="docs/page/chart_reader_light.svg" alt="Letters read wrong out of 100, trained further and as it came: clean print 1.0 and 3.0, small print 1.2 and 3.6, tilted 0.6 and 5.8, on dots 0.2 and 8.6, numbers across a column 0.6 and 4.0, hollow letters 4.3 and 20.1, all twelve kinds 1.0 and 5.2"></picture>
+
+New in 2.1. The reader is still Baberu OCR; we trained it further and mixed the result half and half with the original. On real pages the gain is much smaller than here: on four books it read 22 of 941 pieces differently where the old one had been sure. In the two books we looked at piece by piece most were corrections, a few were new mistakes.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_painter_dark.svg"><img src="docs/page/chart_painter_light.svg" alt="Distance from the real artwork, trained further and as it came: plain paper 0.7 and 0.9, soft shading 0.7 and 1.1, a few lines 3.0 and 3.7, dots 11.7 and 13.2, dense drawing 16.3 and 17.6"></picture>
+
+New in 2.1. The painter is still LaMa; we trained it further on drawings made by our own code. It is closer to the real drawing in all five kinds, but dense artwork is still a guess you can see.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_speed_dark.svg"><img src="docs/page/chart_speed_light.svg" alt="Seconds a page for erasing and lettering: 12 ordinary pages 7.1 now and 9.7 before, 19 pages 16 of them with a hidden error 6.8 now and 62.1 before"></picture>
+
+New in 2.1. The large bar was our own fault: on 16 of 422 pages the search for speech bubbles failed without a word and was tried again for every text. Do not expect that gain on your books; the first row is nearer to it. The whole magazine took 3 hours and 5 minutes before these repairs, without any time for a real translator. It has not been run as a whole since.
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_lines_dark.svg"><img src="docs/page/chart_lines_light.svg" alt="InkChange Lines against a trained model: erasing 99.4 and 99.5, 99.6 and 99.6, 97.7 and 97.4 percent; lettering 75.7 and 76.1, 91.9 and 92.1, 74.6 and 74.5 percent"></picture>
 
-This is a draw, not a win. Our plain code took the place of one trained model, the one for panels, whose licence did not fit a free app. It does as well, never more than 0.4 points apart. Since then it has replaced the two trained bubble models as well (table below). The trained text finder was replaced in 2.0. Reading, redrawing artwork and translating are still done by trained models that others made. Books 1 and 3 have tiny, crowded bubbles; that is where the lettering is weakest.
+This is a draw, not a win. Our plain code took the place of one trained model, the one for panels, whose licence did not fit a free app. It does as well, never more than 0.4 points apart. Since then it has replaced the two trained bubble models as well (table below). The trained text finder was replaced in 2.0. Reading, redrawing artwork and translating are done by trained models that others made; the first two we have trained further since. Books 1 and 3 have tiny, crowded bubbles; that is where the lettering is weakest.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/page/chart_better_dark.svg"><img src="docs/page/chart_better_light.svg" alt="Bubble outlines within one pixel: 26 to 30 percent before, 94 to 96 now. Fine detail kept: 62 to 88, 65 to 88 and 58 to 87 percent"></picture>
 
@@ -125,6 +139,8 @@ Version 1.0 took 13.5 and 23.6 seconds a page, but over whole books, so the two 
 
 | Also measured | |
 |---|---|
+| New in 2.1: a weekly magazine of 422 pages by many artists, never used for building before, with a stand-in for the translator | 3632 texts and 2287 speech bubbles found. By our count about 35 texts were lost or spoilt in that first run; more bubbles than that had not been seen at all on the 16 pages with the hidden error, 121 are found there now. The causes are repaired and 35 pages were run again. The other pages were not, so there will be faults we have not seen |
+| New in 2.1: RAM of the built-in translator over a whole book, 139 pages, 796 lines | at most 0.37 GB instead of 3.7. The rest was only lent from the disk, and the app gives it back now |
 | Whole book of 188 pages drawn again from nothing but the lines | 181 pages at least 99.5% the same |
 | Website stamps in that book | both stamps found on all pages; no false alarm in the three books without stamps. It is the only book with stamps we have tried |
 | Speech bubbles, our code against the trained model it replaced. 14 pages kept sealed until it was finished, 84 bubbles, sorted by eye | our code finds 82 and calls 7 other places a bubble; the trained model found 80, with 6 wrong. Not quite a fair race: the list was made from closed rooms our own lines had found, so bubbles without a closed outline are missing from it. Very small bubbles, 30 to 50 pixels wide, are where our code still misses some that the old models found |

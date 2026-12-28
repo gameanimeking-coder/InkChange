@@ -16,6 +16,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from . import group
+
 _WORD = re.compile(r"[ぁ-ゖァ-ヺ一-龯々]")         # a lone っ more is a scratch of the drawing
 SURE = 0.8
 
@@ -168,7 +170,7 @@ def _dash(ink, box, vertical, after, others, letter=0, beside=None, loose=False)
     found, new = None, False
     for q in boxes:
         w, h, at = q[2] - q[0], q[3] - q[1], (q[0] + q[2]) / 2.0
-        if (w > max(3, 0.2 * letter) or h < 0.9 * letter or q[4] < (0.8 if w > 3 else 0.6) * w * h
+        if (w > max(3, 0.27 * letter) or h < 0.9 * letter or q[4] < (0.8 if w > 3 else 0.6) * w * h
                 or not (top < q[1] and q[3] < bottom)
                 or any(q[0] < o[2] and q[2] > o[0] and q[1] < o[3] and q[3] > o[1] for o in others)):
             continue
@@ -188,9 +190,9 @@ def _dash(ink, box, vertical, after, others, letter=0, beside=None, loose=False)
         more = [q for q in boxes if q[:4] not in marks and end - 0.2 * letter < q[1] <= end + 0.8 * letter
                 and max(q[2] - q[0], q[3] - q[1]) <= letter and q[4] >= 3 and q[0] > left and q[2] < right
                 and (beside(q[:4]) and abs((q[0] + q[2]) / 2.0 - at) <= 0.8 * letter if beside
-                     # on the artwork only dots right under it: the rest is drawing (page 118)
-                     else abs((q[0] + q[2]) / 2.0 - at) <= (0.25 if loose else 0.8) * letter
-                     and (not loose or max(q[2] - q[0], q[3] - q[1]) <= 0.35 * letter))]
+                     # on the artwork dots right under it, and what may be ! or ?: the reader is asked (_loud), all
+                     # else is drawing (page 118). ――…!!? stood beside its English (2026-12-28, b 121)
+                     else abs((q[0] + q[2]) / 2.0 - at) <= (0.25 if loose and max(q[2] - q[0], q[3] - q[1]) <= 0.35 * letter else 0.8) * letter)]
         if not more or len(marks) > 12:
             break
         marks += [q[:4] for q in more]
@@ -364,6 +366,9 @@ def complete(image, regions, det, reader, raw_mask, log=lambda s: None):
             continue
         if getattr(r, "_mt_person", False):          # what goes on there is a face as easily as a letter
             continue
+        (x1, y1, x2, y2) = boxes[i]                  # nor a tilted heading: it went on in the button below it (d 122)
+        if x2 - x1 > 1.4 * (y2 - y1) and group.lean(gray, boxes[i]):
+            continue
         others = [b for k, b in enumerate(boxes) if k != i]
         jobs += [(i, b, q, size, others) for b, q, size in _candidates(seen[lit[i]], boxes[i], others)]
     if not jobs:
@@ -399,6 +404,8 @@ def verdict(text, again):
     said = [_core(t) for t, _c in again]
     sure = [float(c) for _t, c in again]
     if max(sure) < 0.6:
+        if len(_core(text)) >= 3 and min(sure) >= 0.5 and {*said} == {_core(text)}:
+            return "fine"                        # 0.58 four times the same: 《神聖騎士》…？, signs it does not know round it (d 158)
         return "drawing" if len({*said, _core(text)}) > 1 else "doubt"
     if len(set(said)) == 1 and min(sure) >= 0.95 and said[0] != _core(text) and len(said[0]) == len(_core(text)):
         return again[0][0].strip()               # one letter misread the first time
@@ -481,7 +488,7 @@ def closer(image, units, reader, log=lambda s: None):
 
     jobs, crops = [], []
     for u in units:
-        if not 0.6 <= float(u.prob) < 0.98 or len(_core(u.text)) < 3:
+        if not 0.6 <= float(u.prob) < 0.98 or len(_core(u.text)) < 3 or getattr(u, "_mt_turned", False):      # leaning again it is read worse
             continue
         x1, y1, x2, y2 = (int(v) for v in u.xyxy)
         boxes = [m.xyxy for m in getattr(u, "members", ())]
@@ -644,6 +651,7 @@ if __name__ == "__main__":
         unsure(np.zeros((20, 20, 3), np.uint8), said, None)
         ok["an unsure label that a sentence of the page says too"] = said[0]._mt_prob >= 0.6
         ok["readings that differ or are not sure settle nothing"] = agreed("ずっいん", [("ずっいん", .43), ("ずいん", .6), ("ずっしん", .8), ("ずんっ", .5)]) is None
+        ok["half sure, but the same four times"] = verdict("神聖騎士", [("神聖騎士", .58), ("神聖騎士", .58), ("神聖騎士", .55)]) == "fine"
         ok["one letter misread the first time"] = verdict("微底してるな", [("徹底してるな", .97), ("徹底してるな", .96), ("徹底してるな", .97)]) == "徹底してるな"
         ok["more letters in a wider cut are no better reading"] = verdict("翌週", [("翌週", .96), ("一翌週", .76), ("一翌週", .94)]) == "fine"
         import mt_bubbles

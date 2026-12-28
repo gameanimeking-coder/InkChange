@@ -12,6 +12,7 @@ the whole book has been read and before anything is translated.
                                  lone       a single letter in the artwork, a piece of a sound or a title
                                  dots       the dots of a speech that stayed beside it
                                  rest       a column of a bubble that the finder passed by
+                                 slant      a word on a tilted sign that is not one clear row of letters
 
 Each fault gets one remedy. What the remedy cannot settle stays as it is drawn: a guess that is
 printed over the artwork is worse than Japanese. Every rule here says something that cannot be so
@@ -20,6 +21,7 @@ lost in a power cut, and with the book it is gone.
 """
 from __future__ import annotations
 
+import mt_trouble
 import collections
 import re
 
@@ -27,11 +29,12 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from . import group
 from .tails import _core, _join, _pieces
 
 _KANA = re.compile("[ぁ-ゖァ-ヺー]+")
 SAYS = {"stamp": "stamps of a web site or running titles", "unread": "bubbles read column by column",
-        "aid": "reading aids", "inside": "texts inside another one", "chorus": "words drawn all over a picture",
+        "aid": "reading aids", "inside": "texts inside another one", "chorus": "words drawn all over a picture", "slant": "words on tilted signs",
         "lone": "single letters of a sound or a title", "dots": "speeches that got their dots back", "word": "words of one letter",
         "rest": "speeches that got their last column back"}
 
@@ -207,6 +210,7 @@ class Faults:
 
     def regions(self, image, page, log=lambda s: None, reader=None):
         import mt_bubbles
+        import mt_slant
 
         from . import sounds
 
@@ -228,6 +232,21 @@ class Faults:
                 e = _box(q)
                 if q is r or id(q) in gone:
                     continue
+                # てんしゃ right beside 転写 where no bubble was found: one narrow column that touches it (2026-12-28)
+                a, t = _letter(text, b), _letter(q.text, e)
+                if (home[id(r)] is None or home[id(q)] is None) and (
+                        len(text) >= 2 and _KANA.fullmatch(text) and re.search("[一-龯]", q.text) and a < 0.5 * t and b[2] - b[0] < 0.75 * t
+                        and b[3] - b[1] > b[2] - b[0] and b[1] > e[1] - 0.3 * t and b[3] < e[3] + 0.3 * t
+                        and b[2] > e[0] and b[0] < e[2] + 0.35 * t):
+                    q._mt_ruby = [*getattr(q, "_mt_ruby", ()), *r.lines]
+                    leave(r, "aid", "%s of %s" % (text, q.text), drawn=False)
+                    break
+                # the same above a row: だい over 第69話
+                if (len(text) >= 2 and _KANA.fullmatch(text) and re.search("[一-龯]", q.text) and e[2] - e[0] > 1.3 * (e[3] - e[1]) and a < 0.5 * t
+                        and b[3] - b[1] < 0.6 * t and b[0] > e[0] - 0.3 * t and b[2] < e[2] + 0.3 * t and b[1] < e[1] + 0.2 * t and b[3] > e[1] - 0.5 * t):
+                    q._mt_ruby = [*getattr(q, "_mt_ruby", ()), *r.lines]
+                    leave(r, "aid", "%s of %s" % (text, q.text), drawn=False)
+                    break
                 if home[id(r)] is not None and home[id(r)] == home[id(q)]:
                     # テ, イ, ム beside 契約: letters a quarter as large, along the same column
                     a, t = _letter(text, b), _letter(q.text, e)
@@ -237,6 +256,9 @@ class Faults:
                         leave(r, "aid", "%s of %s" % (text, q.text), drawn=False)
                         break
                     if sure(q) < 0.6 and _letter("", e) > _letter("", b) and _within(b, e) > 0.95:
+                        if sure(r) >= 0.9 and len(_core(text)) > len(_core(q.text)):      # レ (0.5) threw out two speeches
+                            leave(q, "inside", q.text)
+                            continue
                         leave(r, "inside", "%s of %s" % (text, q.text))      # that one stays as drawn, and this is a piece of it
                         break
                 elif home[id(r)] is None and home[id(q)] is None and _letter("", e) > _letter("", b) and _within(b, e) > 0.6:
@@ -245,7 +267,7 @@ class Faults:
                         break
                     if sure(q) < 0.9:              # two texts jumbled in one box, or a drawing
                         leave(q, "inside", q.text)
-                        if sure(q) < 0.6:
+                        if sure(q) < 0.6 and not (sure(r) >= 0.9 and len(_core(text)) >= 4):
                             leave(r, "inside", text)
                             break
         free = [r for r in regions if home[id(r)] is None and id(r) not in gone]
@@ -257,6 +279,8 @@ class Faults:
             if word and len(those) + len(left) >= 4 and left:
                 for r in those:
                     leave(r, "chorus", r.text)
+        for r in self._all_round(free, page):
+            leave(r, "chorus", r.text)
         for r in free:
             b, size = _box(r), 1.5 * _letter(r.text, _box(r))
             wide = (b[0] - size, b[1] - size, b[2] + size, b[3] + size)
@@ -264,11 +288,53 @@ class Faults:
                     q is not r and sure(q) < 0.6 and home[id(q)] is None and min(wide[2], _box(q)[2]) > max(wide[0], _box(q)[0])
                     and min(wide[3], _box(q)[3]) > max(wide[1], _box(q)[1]) for q in page.regions)):
                 leave(r, "lone", r.text)
+        # straight letters across a tilted button took its frame with them (d 120): these are written aslant (mt_slant)
+        gray = cv2.cvtColor(np.ascontiguousarray(image[..., :3]), cv2.COLOR_RGB2GRAY)
+        for r in regions:
+            b = _box(r)
+            if home[id(r)] is not None and not mt_bubbles.is_sign(home[id(r)], det):       # a speech is never left
+                continue
+            if b[2] - b[0] > 1.1 * (b[3] - b[1]) > 20 and len(_core(r.text)) <= 24:
+                lean = group.lean(gray, b)
+                if abs(lean) >= 5 and mt_slant.look(image, b, lean) is not None:
+                    r._mt_slant = lean
+                elif abs(lean) >= 5 and len(_core(r.text)) <= 10:
+                    leave(r, "slant", r.text)
+        # the reading aids of what stays Japanese stay with it (283: ぶんたん over 家事分担)
+        stays = [(d.get("text") or "", tuple(int(v) for v in d["box"])) for d in page.drawn if isinstance(d, dict) and d.get("box") is not None]
+        for r in regions:
+            b, text = _box(r), r.text.strip()
+            if id(r) not in gone and home[id(r)] is None and len(text) >= 2 and _KANA.fullmatch(text) and any(
+                    re.search("[一-龯]", t) and len(_core(t)) >= 4 and _within(b, e) > 0.8 and _letter(text, b) < 0.6 * _letter(t, e) for t, e in stays):
+                leave(r, "aid", text)
         page.regions[:] = [r for r in page.regions if id(r) not in gone]
         if det:
             self._dots(image, page, det, log)
             if reader is not None:
                 self._rest(image, page, det, reader, log)
+
+    @staticmethod
+    def _all_round(free, page):
+        """お肉 and にく a dozen times round a face: joined by chance to お肉にく and おにく they were no longer one word, and
+        their English lay across the face (d 132). -> texts made of nothing but short words that are drawn again and again"""
+        text = {id(r): _core(r.text) for r in free}
+        short = [r for r in free if 2 <= len(text[id(r)]) <= 8]
+        every = [text[id(r)] for r in short] + [_core(str(d.get("text") if isinstance(d, dict) else d)) for d in page.drawn]
+        count = collections.Counter(w for t in every for k in (2, 3) for w in {t[i:i + k] for i in range(len(t) - k + 1)} for _n in range(t.count(w)))
+        often = [w for w, n in count.items() if n >= 3]
+        if not often:
+            return []
+
+        def covered(t):
+            on = np.zeros(len(t), bool)
+            for w in often:
+                i = t.find(w)
+                while i >= 0:
+                    on[i:i + len(w)] = True
+                    i = t.find(w, i + 1)
+            return on.mean() >= 0.6
+        those = [r for r in short if covered(text[id(r)])]
+        return those if len(those) >= 3 and sum(len(text[id(r)]) for r in those) >= 8 else []
 
     def _dots(self, image, page, det, log):
         """……よかった: the finder marks letters, not the dots beside them. They stayed, and the
@@ -398,6 +464,7 @@ def _word(text):
         import mt_context
         said = "".join((getattr(w.feature, "kana", None) or w.surface) for w in mt_context._tag(_core(text)))
     except Exception:
+        mt_trouble.note()
         return ""
     said = "".join(chr(ord(c) - 96) if "ァ" <= c <= "ヶ" else c for c in said)
     m = re.fullmatch(r"(?:お?(.{2,4}?))(?:お?\1)*", said)

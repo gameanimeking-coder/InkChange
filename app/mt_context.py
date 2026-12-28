@@ -11,6 +11,7 @@ every page. Works for any manga; nothing to type in.
 mtengine/translate.py calls swap_names() for each request. MT_CONTEXT=0
 turns it off. Anything that fails here leaves the text as it was.
 """
+import mt_trouble
 import os
 import re
 
@@ -123,6 +124,7 @@ def common_words(lines):
         try:
             toks = _tag(line)
         except Exception:
+            mt_trouble.note()
             return set()
         for w in toks:
             if re.fullmatch("[一-龯々]{2,}", w.surface):
@@ -153,6 +155,7 @@ def _page_names(lines):
         try:
             toks = _tag(line)
         except Exception:
+            mt_trouble.note()
             toks = []
         # a name is the whole word: エル of エルウィン and ベン of ベンチ are none
         words = set(re.findall("[ァ-ヺー]+", line))
@@ -297,4 +300,5 @@ def swap_names(tr, prompt, spell=None):
         # ルインズ─マギウス: first and last name, not "Ruinz—Magius"
         return re.sub(r"(?<=[a-z])[ー─―－・＝=](?=[A-Z][a-z])", " ", done)
     except Exception:
+        mt_trouble.note()
         return prompt

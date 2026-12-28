@@ -19,6 +19,7 @@ loading, filesystem handling, retries and saving belong to the local runner.
 
 from __future__ import annotations
 
+import mt_trouble
 import argparse
 import asyncio
 import copy
@@ -538,25 +539,23 @@ class Engine:
         import mt_perf
 
         self.builtin = self.config["translator"]["translator"] == "builtin"
-        extra = 0
-        if self.builtin:
-            from .builtin import VRAM_MB
-
-            extra = VRAM_MB
-        mode, reason = mt_perf.decide(extra)
-        self.low_memory = mode != "full"
-        self.log.info(
-            f"Performance: {'baseline (low memory)' if self.low_memory else 'full'}"
-            f" - {reason}"
-        )
-        if self.low_memory:
-            os.environ["MT_OCR_BATCH"] = str(mt_perf.BASELINE_OCR_BATCH)
-            short = mt_perf.shortage()
+        self.plan = plan = mt_perf.plan(self.builtin)
+        gb, ram = plan["gb"], plan["ram"]
+        self.low_memory = not plan["all"]
+        self.book_first = plan["book_first"]       # the built-in translator does the whole book in one go
+        self.painter_stays = gb >= 4
+        self.log.info(f"Graphics memory: up to {gb} GB - {plan['why']}")
+        self.log.info(f"System RAM: up to {ram} GB - {plan['ram_why']}")
+        os.environ["MT_PAINTER_SIZES"] = "4" if gb >= 4 and ram >= 4 else "2"
+        os.environ["MT_JUDGE_TWIN"] = "1" if gb >= 4 and ram >= 4 else "0"
+        if gb < 6 or ram < 4:
+            os.environ["MT_OCR_BATCH"] = str(mt_perf.BASELINE_OCR_BATCH * (2 if gb >= 4 and ram >= 4 else 1))
+            short = mt_perf.shortage() if gb < 4 else ""
             if short:
                 self.log.warning(short)
             limit = mt_perf.BASELINE_INPAINT
             if self.config["inpainter"]["inpainting_size"] > limit:
-                self.log.info(f"Erase detail size is limited to {limit} in baseline")
+                self.log.info(f"Erase detail size is limited to {limit}, larger pages are done in pieces")
                 self.config["inpainter"]["inpainting_size"] = limit
         self._loading_announced = False
         self._translate_error: type[Exception] | tuple[()] = ()
@@ -640,7 +639,7 @@ class Engine:
         done."""
         if not self.low_memory:
             return
-        self.release(*(name for name in models if name not in self.keep))
+        self.release(*(name for name in models if name not in self.keep and not (name == "inpainter" and self.painter_stays and "detector" not in self.keep)))
 
     def release(self, *models: str) -> None:
         if not self.low_memory or not models:
@@ -965,8 +964,8 @@ class Engine:
     def _ahead(self) -> None:
         """The built-in translator is loaded while the first page is still being read: 5 to 7 seconds
         less to wait. Only with room for it beside what reads (it takes 5.7 GB, reading 2)."""
-        if not self.builtin or self.__dict__.get("_went_ahead"):
-            return
+        if not self.builtin or self.book_first or self.__dict__.get("_went_ahead"):
+            return                                   # book_first: it gets the memory once the reading is done
         self._went_ahead = True
         import mt_hardware
 
@@ -976,8 +975,26 @@ class Engine:
                 return
             start = self.translator._model.start_ahead
         except Exception:                            # its turn comes, and then it is said what is wrong
+            mt_trouble.note()
             return
         threading.Thread(target=start, daemon=True).start()
+
+    NAMES = {"finder": "the finder", "reader": "the reader", "painter": "the painter", "translator": "the translator"}
+
+    def preload(self) -> None:
+        """What is to stay loaded is loaded at the start, one after the other, and the window shows it (mt_perf.plan)"""
+        if self.__dict__.get("_loaded_ahead"):
+            return
+        self._loaded_ahead = True
+        parts = self.plan["start"]
+        load = {"finder": lambda: self.detector.judge.start(), "reader": lambda: (self.reader, self.panel_finder),
+                "painter": lambda: self.inpainter.warm(), "translator": lambda: self.translator._model.server.start()}
+        for n, part in enumerate(parts, 1):
+            self.log.info(f"Loading now: {self.NAMES[part]} ({n} of {len(parts)})")
+            try:
+                load[part]()
+            except Exception:                        # its turn comes, and then it is said what is wrong
+                mt_trouble.note()
 
     def find_text(self, rgb: Any, page: Any) -> None:
         """Step 1: where text stands."""
@@ -1022,6 +1039,8 @@ class Engine:
         if page.lines or bubbletext.whole_bubbles():
             with self._stage("ocr", "Running ocr"):
                 units = self.reader.read(rgb, page.lines) or []
+                for b in getattr(self.reader, "unread", ()):
+                    self.log.info("left as drawn (nothing the reader can read) at %d,%d" % b[:2])
                 from . import stamps, written
                 units = written.take_out(rgb, units, page, self.reader, self.log.info)     # before anything is joined
                 page.prints = stamps.prints(units) + list(page.written)       # what the next step would drop
@@ -1038,6 +1057,7 @@ class Engine:
                 page.units = written.take_out(rgb, page.units, page, None, self.log.info)
                 page.bubbles = mt_bubbles.heard(mt_bubbles.detect(rgb), [tuple(int(v) for v in u.xyxy) for u in page.units]
                                                 + [tuple(int(v) for v in line.xyxy) for line in page.lines])
+                page.bubbles = mt_bubbles.with_signs(page.bubbles, [u._mt_sign for u in page.units if getattr(u, "_mt_sign", None)])
                 mt_bubbles.recall(rgb, page.bubbles)
         page.lines, page.added, page.faint = [], [], None
         page.step = "read"
@@ -1157,6 +1177,7 @@ class Engine:
 
         self._stage_name = "detection"
         stem = self.page_stem
+        mt_trouble.PAGE = str(stem)
         self._announce_models()       # before the first stage marker: the GUI
                                       # times each stage from its marker
         try:
@@ -1182,13 +1203,19 @@ class Engine:
             if not regions:
                 return self._only_stamps(rgb, stamp)
 
-            with self._stage("translating", "Running text translation"):
-                regions = self._translate(regions)
-            self._rest_translator()
+            if not getattr(page, "english", False):       # else the whole book is translated already (rounds.english)
+                with self._stage("translating", "Running text translation"):
+                    regions = self._translate(regions)
+                self._rest_translator()
 
             if not regions:
                 return self._only_stamps(rgb, stamp)
 
+            import mt_slant
+
+            # what stands aslant is erased and lettered in its own way
+            aslant = [r for r in regions if getattr(r, "_mt_slant", 0)]
+            straight = [r for r in regions if not getattr(r, "_mt_slant", 0)]
             paint_config = self.config["inpainter"]
             erase = str(paint_config["inpainter"]).strip().lower() != "none"
 
@@ -1197,7 +1224,7 @@ class Engine:
                     from . import mask
 
                     final_mask = mask.erase(
-                        regions,
+                        straight,
                         image,
                         raw_mask,
                         self.config["mask_dilation_offset"],
@@ -1209,10 +1236,14 @@ class Engine:
                         drawn = []
                     sound_mask = (sounds.ink_mask(drawn, image, raw_mask, self.config["mask_dilation_offset"])
                                   if drawn else None)
-                    frame = mask.frame_lines(image, regions)
+                    frame = mask.frame_lines(image, straight)
                     for taken in (final_mask, sound_mask):
                         if taken is not None:
                             taken[frame] = 0
+                    for r in aslant:
+                        row = mt_slant.look(image, tuple(int(v) for v in r.xyxy), r._mt_slant)
+                        if row is not None:
+                            final_mask = final_mask | row.hole(final_mask.shape)
                     if stamp is not None:
                         final_mask = final_mask | stamp
 
@@ -1227,9 +1258,9 @@ class Engine:
                         sounds.attach_patches(drawn, inpainted, sound_mask)
                         back = (sound_mask > 0) & (final_mask == 0)
                         inpainted[back] = image[back]
-                    mask.clean_residue(inpainted, final_mask, regions)
-                    mask.even_ground(inpainted, final_mask, image, regions)
-                    mask.plain_paper(inpainted, final_mask, regions, image)
+                    mask.clean_residue(inpainted, final_mask, straight)
+                    mask.even_ground(inpainted, final_mask, image, straight)
+                    mask.plain_paper(inpainted, final_mask, straight, image)
             else:
                 # Letter over the original art without erasing any pixels
                 # first. The renderer may modify its input in place.
@@ -1252,12 +1283,17 @@ class Engine:
                 # without its stamp it is another picture: the bubbles were looked for again, and found
                 # differently (English beside its balloon, 2026-12-26). They are still the same ones
                 mt_bubbles.recall(page_as_was, page.bubbles)
+                ready = None
+                if aslant:
+                    inpainted, ready = mt_slant.letter(inpainted, page_as_was, aslant, self.font_path,
+                                                os.environ.get("MT_TS_UPPER", "1") not in ("0", "false"), self.log.info)
                 rendered = mt_typeset.render_from_engine(
                     inpainted,
-                    regions,
+                    straight,
                     self.font_path,
                     original_img=page_as_was,
                     sounds=drawn,
+                    ready=ready,
                 )
                 if rendered is None:
                     raise ValueError("Renderer returned no image")
@@ -1649,9 +1685,12 @@ def _read_book(engine: Engine, jobs: Sequence[_Job], args: argparse.Namespace) -
         try:
             return _load_image(job.source).rgb
         except Exception:
+            mt_trouble.note()
             return None                      # _run_job tells what is wrong with it
 
     todo = [job for job in jobs if args.overwrite or not job.destination.exists()]
+    if todo:
+        engine.preload()
     book = rounds.Book(engine, load).read(todo, [job for job in jobs if job not in todo])
     if todo:
         engine.log.info("The book is read. Now it is translated and lettered.")
@@ -1661,6 +1700,8 @@ def _read_book(engine: Engine, jobs: Sequence[_Job], args: argparse.Namespace) -
             raise
         except Exception as error:
             engine.log.debug(f"Names are met page by page: {error}")
+        if engine.book_first:
+            book.translate(todo)
     return book
 
 
@@ -1760,6 +1801,13 @@ def _show_module_logs(verbose: bool) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run local translation and return the process exit status."""
+    try:
+        return _main(argv)
+    finally:
+        print("[local] " + mt_trouble.summary(), flush=True)        # nothing fails without a word (mt_trouble.py)
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
     _configure_stdout()
     parser = _parser()
     arguments = sys.argv[1:] if argv is None else argv

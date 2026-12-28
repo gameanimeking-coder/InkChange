@@ -74,7 +74,7 @@ def manifest(notes=""):
 GONE = {}
 # Models only this PC has so far: no reason for anybody to download anything. Take a line out when the file goes out
 # (then --full), and name it in THIRD-PARTY.md.
-NOT_YET = {"models/inpainting/lama-ink.onnx"}        # LaMa trained further by us, 2026-12-27; the app does without it
+NOT_YET = set()                                     # e.g. {"models/inpainting/lama-ink.onnx"}
 
 
 def base_now():

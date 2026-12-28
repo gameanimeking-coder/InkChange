@@ -31,9 +31,11 @@ import numpy as np
 import mt_words
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# models/ocr/ink: trained further by us (parity/read, 2026-12-28), where it is there; MT_READER=borrowed leaves it out
+OURS = os.path.join(HERE, "..", "models", "ocr", "ink")
 MODEL_DIR = os.environ.get("MT_BABERU_DIR") or next(
-    (d for d in (os.path.join(HERE, "..", "models", "ocr", "baberu"),
-                 os.path.join(HERE, "models", "ocr", "baberu"))
+    (d for d in ([] if os.environ.get("MT_READER") == "borrowed" else [OURS])
+     + [os.path.join(HERE, "..", "models", "ocr", "baberu"), os.path.join(HERE, "models", "ocr", "baberu")]
      if os.path.isfile(os.path.join(d, "vocab.json"))),
     os.path.join(HERE, "models", "ocr", "baberu"))
 

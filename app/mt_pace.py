@@ -8,7 +8,8 @@ while the app worked. Starting and loading were in no number at all.
 Here a run is what it is: steps that take seconds.
     start   the engine starts and loads what finds and reads the text
     find, read, unclear, join    each page, while the book is read
-    load    the built-in translator is loaded (none with an AI elsewhere)
+    load    the built-in translator is loaded (none with an AI elsewhere, or when it is loaded at the start)
+    say     each page translated, when the whole book is translated in one go (mt_perf.plan)
     page    translate, erase, repaint, letter, save: each page
 How long each takes on THIS PC is learned from every run (learned() -> settings) and, during a run,
 from the pages done so far. Time left = what these steps still need. Percent = time gone / all of it.
@@ -18,14 +19,14 @@ from __future__ import annotations
 import time
 
 # seconds, measured on 2026-12-26 with a Radeon RX 6800 XT in low-memory mode; only till a PC has its own
-USUAL = {"start": 3.5, "find": 2.0, "read": 8.0, "unclear": 1.5, "join": 2.5, "load": 6.0, "page": 14.0}
+USUAL = {"start": 3.5, "find": 2.0, "read": 8.0, "unclear": 1.5, "join": 2.5, "load": 6.0, "say": 3.0, "page": 14.0}
 SAID = {"finding the text": "find", "reading it": "read", "unclear texts": "unclear", "joining the lines": "join"}
 ORDER = ("find", "read", "unclear", "join")
 
 
 class Pace:
-    def __init__(self, sizes, known=None, loads=True, now=time.time):
-        self.now = now
+    def __init__(self, sizes, known=None, loads=True, now=time.time, book_first=False):
+        self.now, self.book_first, self.to_say = now, book_first, sum(max(0, int(s)) for s in sizes) if book_first else 0
         self.sizes = [max(0, int(s)) for s in sizes] or [1]
         self.total = max(1, sum(self.sizes))
         self.known = {k: float((known or {}).get(k) or v) for k, v in USUAL.items()}
@@ -81,8 +82,16 @@ class Pace:
                 self.since = self.now()
         self.loads = "done"
 
+    def saying(self, n, of):
+        """The n-th page of the book is translated, before the first is lettered."""
+        if self.loads == "now":
+            self.loaded()
+        self._next("say")
+        self.to_say = max(0, of - n)
+
     def translating(self):
         self._next("page")
+        self.to_say = 0
         self.begun = min(self.total, max(self.begun, self.done) + 1)
         for k in range(min(self.at, len(self.books))):
             self.books[k] = dict.fromkeys(ORDER, 0)
@@ -131,7 +140,7 @@ class Pace:
                 now = self.each("page")
             else:
                 load = max(0.0, load - before)
-        return now + reading + pages + load
+        return now + reading + pages + load + self.each("say") * self.to_say
 
     def share(self):
         if self.done >= self.total:
@@ -161,6 +170,9 @@ class Pace:
         out.append(("read", "done" if done else "now" if self.unit in reads else "todo", sum(self.took.get(k, 0.0) for k in reads) if done else None, n, self.total))
         if self.loads != "none":
             out.append(("load", self.loads, self.took.get("load"), 0, 0))
+        if self.book_first:
+            over = self.unit == "page" or self.begun > 0
+            out.append(("say", "done" if over else "now" if self.unit == "say" else "todo", self.took.get("say") if over else None, self.total - self.to_say, self.total))
         busy = self.unit == "page" and self.loads != "now"
         out.append(("page", "done" if self.done >= self.total else "now" if busy else "todo", self.took.get("page") if self.done >= self.total else None,
                     max(self.begun, self.done), self.total))

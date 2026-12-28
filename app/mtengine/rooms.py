@@ -75,6 +75,8 @@ def measures(gray, m, x, y, white=None):
     size = (max(8, int(round(m.shape[1] * k))), max(8, int(round(m.shape[0] * k))))
     c = cv2.resize(c, size, interpolation=cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA)
     m = cv2.resize(m.astype(np.uint8) * 255, size, interpolation=cv2.INTER_LINEAR if k > 1 else cv2.INTER_AREA) > 127
+    if not m.any():                                  # threads one point wide are gone at that size: no room for a word
+        return None                                  # (this ended the search for the whole page: 16 of 422, 2026-12-28)
     area = float(m.sum())
     pad = np.pad(m, 2).astype(np.uint8)
     deep = cv2.distanceTransform(pad, cv2.DIST_L2, 5)[2:-2, 2:-2]
@@ -92,6 +94,8 @@ def measures(gray, m, x, y, white=None):
 
 
 def score(values):
+    if values is None:
+        return -99.0
     return float(sum(worth[int(np.digitize(v, cuts))] for v, (cuts, worth) in zip(values, table())))
 
 

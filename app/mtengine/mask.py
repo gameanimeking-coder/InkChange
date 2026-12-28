@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import mt_trouble
 import os
 import cv2
 import numpy as np
@@ -191,6 +192,7 @@ def _finish_strokes(image, out, letters, region, kernel):
     try:
         ink = region.get_font_colors()[0]
     except Exception:
+        mt_trouble.note()
         ink = None
     if ink is None:
         return
@@ -281,6 +283,7 @@ def drawn_on(image, raw_mask, region) -> list:
     try:
         ink = np.asarray(region.get_font_colors()[0][:3], np.int16)
     except Exception:
+        mt_trouble.note()
         return []
     x1, y1, x2, y2 = _box_of(region)
     letter = _letter(getattr(region, "text", ""), (x1, y1, x2, y2))
@@ -349,6 +352,107 @@ def _without_artwork(image, raw_mask, regions):
     return out
 
 
+def _all_marked(image, raw_mask, region):
+    """The reader read the whole text, the finder marked only some of its letters, and the others stayed beside the English
+    (15 of 3632 texts of a magazine, 2026-12-28). A text of 26 letters with the ink of five is not complete: then what stands
+    in its lines, looks like letters and has their colour is marked too. -> how many pieces were added; raw_mask in place"""
+    from .tails import _core, _letter
+    text = getattr(region, "text", "") or ""
+    n = len(_core(text))
+    if n < 3 or float(getattr(region, "_mt_prob", 1.0)) < 0.8:
+        return 0
+    height, width = image.shape[:2]
+    x1, y1, x2, y2 = _box_of(region)
+    x1, y1, x2, y2 = max(0, x1), max(0, y1), min(width, x2), min(height, y2)
+    if x2 - x1 < 12 or y2 - y1 < 12:
+        return 0
+    size = _letter(text, (x1, y1, x2, y2))
+    marks = raw_mask if raw_mask.shape == (height, width) else cv2.resize(raw_mask, (width, height), interpolation=cv2.INTER_NEAREST)
+    marks = marks[y1:y2, x1:x2] > 60
+    gray = cv2.cvtColor(np.ascontiguousarray(image[y1:y2, x1:x2, :3]), cv2.COLOR_RGB2GRAY).astype(np.int16)
+    paper = int(np.median(gray))
+    ink = gray < paper - 90 if paper >= 128 else gray > paper + 90
+    count, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+    if count < 4 or (np.abs(gray[~ink] - paper) < 30).mean() < 0.8:        # not on plain paper
+        return 0
+    hit = np.bincount(lab[marks & ink], minlength=count) / np.maximum(1, st[:, cv2.CC_STAT_AREA])
+    side = np.maximum(st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_HEIGHT])
+    w, h = x2 - x1, y2 - y1
+    inside = (st[:, 0] > 0) & (st[:, 1] > 0) & (st[:, 0] + st[:, 2] < w) & (st[:, 1] + st[:, 3] < h)
+    like = inside & (side <= 1.7 * size) & (st[:, cv2.CC_STAT_AREA] >= 6)
+    like[0] = False
+    known, new = like & (hit >= 0.3), like & (hit < 0.3)
+    large = side >= 0.3 * size
+    area = st[:, cv2.CC_STAT_AREA]
+    if area[new & large].sum() < 0.35 * area[like & large].sum() or area[known & large].sum() / (n * size * size) > 0.14:
+        return 0
+    far = cv2.distanceTransform(np.pad(ink, 1).astype(np.uint8), cv2.DIST_L2, 5)[1:-1, 1:-1]
+    thick = np.zeros(count, np.float32)
+    np.maximum.at(thick, lab.ravel(), far.ravel())
+    usual = float(np.median(thick[like & large])) if (like & large).any() else 0
+    new &= (thick <= 2.2 * usual + 1)
+    if not (new & large).any():
+        return 0
+    full = np.isin(lab, np.flatnonzero(new)).astype(np.uint8)
+    full = cv2.dilate(full, np.ones((3, 3), np.uint8))
+    whole = np.zeros((height, width), np.uint8)
+    whole[y1:y2, x1:x2] = full
+    if raw_mask.shape != whole.shape:
+        whole = cv2.resize(whole, raw_mask.shape[::-1], interpolation=cv2.INTER_AREA)
+    raw_mask[whole > 0] = 255
+    return int(new.sum())
+
+
+def _huge_letters(image, raw_mask, region):
+    """Huge black letters on the drawing: the finder marked bits of the drawing between them, and the letters stood under
+    their English (壊せ!!!, 未知を!!!, 2026-12-28). What tells them from the drawing is the white edge all round each stroke.
+    -> how many strokes were added; raw_mask in place, without the marks that were none of theirs"""
+    from .tails import _core, _letter
+    text = getattr(region, "text", "") or ""
+    if not _core(text) or float(getattr(region, "_mt_prob", 1.0)) < 0.8:
+        return 0
+    height, width = image.shape[:2]
+    x1, y1, x2, y2 = _box_of(region)
+    x1, y1, x2, y2 = max(0, x1), max(0, y1), min(width, x2), min(height, y2)
+    size = _letter(text, (x1, y1, x2, y2))
+    if size < 70:
+        return 0
+    marks = raw_mask if raw_mask.shape == (height, width) else cv2.resize(raw_mask, (width, height), interpolation=cv2.INTER_NEAREST)
+    marks = marks[y1:y2, x1:x2] > 60
+    gray = cv2.cvtColor(np.ascontiguousarray(image[y1:y2, x1:x2, :3]), cv2.COLOR_RGB2GRAY)
+    black = (gray < 80).astype(np.uint8)
+    pen = 2 * max(1, int(round(0.025 * size))) + 1                          # thinner than any stroke of such a letter
+    thick = cv2.morphologyEx(black, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (pen, pen)))
+    count, lab, st, _ = cv2.connectedComponentsWithStats(thick, connectivity=8)
+    away = 2 * max(2, int(round(0.04 * size))) + 1
+    found = np.zeros(count, bool)
+    for k in range(1, count):
+        x, y, w, h, area = (int(v) for v in st[k])
+        if max(w, h) > 1.8 * size or max(w, h) < 0.12 * size or area < 0.004 * size * size:
+            continue
+        a, b, c, d = max(0, x - away), max(0, y - away), min(lab.shape[1], x + w + away), min(lab.shape[0], y + h + away)
+        one = (lab[b:d, a:c] == k).astype(np.uint8)
+        near, far = cv2.dilate(one, np.ones((5, 5), np.uint8)), cv2.dilate(one, np.ones((away, away), np.uint8))
+        ring = (far > 0) & (near == 0)
+        if ring.sum() and (gray[b:d, a:c][ring] > 200).mean() >= 0.8:
+            found[k] = True
+    area = st[:, cv2.CC_STAT_AREA]
+    ink = np.isin(lab, np.flatnonzero(found))
+    if not found.any() or area[found].sum() < 0.12 * len(_core(text)) * size * size:
+        return 0
+    if (marks & ink).sum() > 0.6 * ink.sum():                                # they are marked already
+        return 0
+    whole = np.zeros((height, width), np.uint8)
+    whole[y1:y2, x1:x2] = cv2.dilate(ink.astype(np.uint8), np.ones((away, away), np.uint8))
+    room = np.zeros((height, width), np.uint8)
+    room[y1:y2, x1:x2] = 1
+    if raw_mask.shape != whole.shape:
+        whole, room = (cv2.resize(z, raw_mask.shape[::-1], interpolation=cv2.INTER_NEAREST) for z in (whole, room))
+    raw_mask[(room > 0) & (whole == 0)] = 0
+    raw_mask[whole > 0] = 255
+    return int(found.sum())
+
+
 def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
     """What to redraw: refine(), except for two cases it gets wrong.
 
@@ -359,6 +463,10 @@ def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
     """
     from types import SimpleNamespace
     raw_mask = _without_artwork(image, raw_mask, regions)
+    raw_mask = raw_mask.copy()
+    for region in regions:                           # more of a text than the finder marked, seen by what the reader read
+        if not _huge_letters(image, raw_mask, region):
+            _all_marked(image, raw_mask, region)
     boxes = [w[0] for w in whole]
     rest = []
     for region in regions:
@@ -424,6 +532,7 @@ def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
             try:
                 ink = region.get_font_colors()[0]
             except Exception:
+                mt_trouble.note()
                 ink = None
             if mark:
                 done = [_cover_outline(image, out, points, ink, mark) for points in region.lines]
@@ -433,6 +542,7 @@ def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
                 try:
                     inks = [c for c in region.get_font_colors() if c is not None]
                 except Exception:
+                    mt_trouble.note()
                     inks = None
                 if _on_banner(image, region, letters):
                     _only_letters(image, out, letters, region, regions)
@@ -465,7 +575,7 @@ def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
         _spare_frame(image, out, letters, region, line, x, y, regions)
     for region in regions:
         if getattr(region, "_mt_person", False):
-            _over_person(out, letters, region, regions)
+            _over_person(out, letters, region, regions, image)
     return out
 
 
@@ -737,6 +847,7 @@ def _just_outline(image, box_, region, det):
     try:
         inks = [c for c in region.get_font_colors() if c is not None]
     except Exception:
+        mt_trouble.note()
         return False
     if i is None:
         return _outline_pieces(image, box_, inks, det)
@@ -842,7 +953,25 @@ def _no_artwork(image, ink, x0, y0, det):
     return out
 
 
-def _over_person(out, letters, region, regions):
+def _white_edge(image, letters, most):
+    """How far the white edge drawn round these letters reaches, in points: white all round them, and then it stops.
+    0 on white paper, which never stops, and where there is none"""
+    away = cv2.distanceTransform((~letters).astype(np.uint8), cv2.DIST_L2, 5)
+    white = image.min(axis=2) > 225
+    share = []
+    for d in range(2, most + 5):                     # the first two points are the soft edge of the letter
+        ring = (away > d - 0.5) & (away <= d + 0.5)
+        share.append(float(white[ring].mean()) if ring.sum() > 30 else 0.0)
+    top = max(share[:6], default=0)
+    if top < 0.7:
+        return 0
+    for k, v in enumerate(share):
+        if k and v < 0.72 * top:
+            return k + 2 if k + 2 <= most else 0
+    return 0
+
+
+def _over_person(out, letters, region, regions, image):
     """Speech over a person: exactly the points of the letters go, with the thin edge and the measured
     outline that touch them. All else the steps before had taken there is a face or clothes"""
     height, width = out.shape
@@ -851,7 +980,10 @@ def _over_person(out, letters, region, regions):
     own = np.zeros(out.shape, np.uint8)
     cv2.fillPoly(own, [np.int32(p) for p in region.lines], 1)
     own = cv2.dilate(own[at], np.ones((7, 7), np.uint8)) > 0
-    reach = 2 + 2 * int(np.ceil(2 + getattr(region, "_mt_halo", 0))) + 1
+    from .tails import _letter
+    # the edge as it is measured there was too narrow on grey hair, and white blots stayed (2026-12-28, b 027)
+    edge = _white_edge(image[at][..., :3], letters[at] & own, int(0.35 * _letter(getattr(region, "text", ""), (x1, y1, x2, y2))))
+    reach = 2 * max(1 + int(np.ceil(2 + getattr(region, "_mt_halo", 0))), edge + 1) + 1
     exact = cv2.dilate((letters[at] & own).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach))) > 0
     for r in regions:                                # what another text erases here stays erased
         if r is not region:
@@ -869,6 +1001,7 @@ def _on_banner(image, region, letters):
     try:
         fg, bg = (np.asarray(c, int) for c in region.get_font_colors())
     except Exception:
+        mt_trouble.note()
         return False
     if fg.min() < 150 or bg.max() >= 110:
         return False
@@ -978,6 +1111,7 @@ def _see_through(image, box_, region, det):
     try:
         inks = [c for c in region.get_font_colors() if c is not None]
     except Exception:
+        mt_trouble.note()
         return False
     return bool(outline_mask(image, [box_], inks))
 

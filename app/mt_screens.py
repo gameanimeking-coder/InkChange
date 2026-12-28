@@ -600,12 +600,17 @@ class Screens:
         import mt_pace
         who = self.translator_var.get()
         known = (self.settings.get("pace") or {}).get(who)
-        return mt_pace.Pace(sizes, known if isinstance(known, dict) else None, loads=who.startswith("Built-in"))
+        import mt_perf
+        self.load_plan = plan = mt_perf.plan(who.startswith("Built-in"))
+        return mt_pace.Pace(sizes, known if isinstance(known, dict) else None, loads=who.startswith("Built-in") and "translator" not in plan["start"],
+                            book_first=plan["book_first"])
 
     def _step_names(self):
         many = self.run["progress"].total > 1 if "progress" in self.run else True
-        names = {"start": "Start, and Load the AI That Reads", "read": "Read the Pages" if many else "Read the Page",
-                 "load": "Load the AI That Translates", "page": "Translate and Letter"}
+        plan = getattr(self, "load_plan", None) or {"start": ["finder"], "book_first": False}
+        names = {"start": {4: "Load Everything", 3: "Load Finder, Reader and Painter", 2: "Load Finder and Reader"}.get(len(plan["start"]), "Start, and Load the AI That Reads"),
+                 "read": "Read the Pages" if many else "Read the Page", "load": "Load the AI That Translates",
+                 "say": "Translate the Pages" if many else "Translate the Page", "page": "Erase and Letter" if plan["book_first"] else "Translate and Letter"}
         return [(s[0], names[s[0]]) for s in self.run["progress"].steps()] if "progress" in self.run else []
 
     def _tick_steps(self, L, r):
@@ -621,19 +626,27 @@ class Screens:
             if took is not None and state == "done":
                 says = "%d s" % max(1, round(took)) if took < 90 else clock(took)
             elif state == "now":
-                doing = self.STAGES.get(r.get("stage"), "") if key == "page" else ""
+                doing = self.STAGES.get(r.get("stage"), "") if key == "page" else r.get("loads", "") if key == "start" else ""
                 says = ", ".join(x for x in (("%d of %d" % (max(1, n), of) if of > 1 else ""), doing.lower()) if x) or "now"
                 now = now if now and key == "load" else key       # beside the reading it only loads ahead
             row[2].configure(text=says)
         L["mode"].configure(text=r.get("mode", ""))
         total = r["progress"].total
-        r["what"] = {"start": "Loading the AI\u2026", "read": "Reading the Book" if total > 1 else "Reading the Page", "load": "Loading the Translator\u2026",
+        r["what"] = {"start": "Loading %s\u2026" % (r.get("loads") or "the AI"), "say": "Translating the Book" if total > 1 else "Translating the Page", "read": "Reading the Book" if total > 1 else "Reading the Page", "load": "Loading the Translator\u2026",
                      "page": "Translating Page %d of %d" % (min(max(1, r["progress"].begun), total), total) if total > 1 else "Translating the Page"}.get(now, r["what"])
 
-    def _on_power(self, full, card=""):
-        """Which settings the engine runs with, and on what."""
-        self.run["mode"] = ("Runs with full power" if full else "Runs in low-memory mode") + (" on the %s." % card if card else ".") + (
-            "" if full else " Whole books are faster with full power: Options, Speed.")
+    def _on_power(self, gb, card="", why=""):
+        """How much graphics memory the engine may use, and on what."""
+        self.run["mode"] = "Uses up to %s GB of graphics memory%s." % (gb, " on the %s" % card if card else "") + (
+            " (%s%s)" % (why[:1].upper(), why[1:]) if why.startswith("only") else "")
+
+    def _on_loads(self, part, n, of):
+        """At the start: which part is being loaded just now"""
+        self.run["loads"] = "%s, %d of %d" % (part, n, of) if of > 1 else part
+
+    def _on_saying(self, n, of):
+        if "progress" in self.run:
+            self.run["progress"].saying(n, of)
 
     def _on_ai_loads(self):
         if "progress" in self.run:
@@ -1160,9 +1173,8 @@ class Screens:
 
     def _option_erasing(self, b):
         import mt_perf
-        full = mt_perf.state().get("mode") == "full"
-        note = "How finely the artwork behind the letters is repainted." + ("" if full else
-               " Without full power (see Speed) nothing above 1024 is used, whatever stands here.")
+        note = "How finely the artwork behind the letters is repainted." + ("" if mt_perf.chosen()[0] >= 6 else
+               " With less than 6 GB (see Speed) larger pages are done in pieces of 1024, whatever stands here.")
         Pick(self._row_of(b, "Detail", note), self.look, "", self.inpsize_var, list(self.INPAINT_SIZES), width=min(420, self.wide)).pack()
         Slide(self._row_of(b, "Margin", "How far round the letters is erased. More when traces of Japanese stay, less when art is lost."),
               self.look, self.maskdil_var, 0, 40, lambda v: "%d" % v, step=1, width=min(360, self.wide)).pack()
@@ -1197,12 +1209,47 @@ class Screens:
 
     def _option_speed(self, b):
         import mt_perf
-        full = mt_perf.state().get("mode") == "full"
-        Button(self._row_of(b, "Now: " + ("Full Power" if full else "Saving Memory"),
-                            "Full power is faster and needs more memory. The app checks first whether this PC can do it. The pages look the same."),
-               self.look, "Check This PC\u2026", self._open_performance).pack()
+        self._memory_part(b)
         self._card_part(b)
         self._switch(b, "Use the Graphics Card", self.gpu_var, "Leave this on. Without it everything runs on the processor, many times slower.")
+
+    def _memory_part(self, b):
+        """How much graphics memory may be used: what fits this PC, and which of it is a good choice here."""
+        import mt_hardware
+        import mt_perf
+        card = mt_hardware.gpu()
+        total = card["total_mb"] if card else 0
+        best = mt_perf.recommended(total) if card and card["discrete"] else mt_perf.CHOICES[0]
+        named = {"%d GB%s" % (g, " (recommended)" if g == best else ""): g for g in mt_perf.options(total)}
+        now = mt_perf.chosen()[0]
+        self.memory_var = tk.StringVar(value=next((t for t, g in named.items() if g == now), list(named)[0]))
+        f = self._row_of(b, "Graphics Memory", ("This PC has the %s with %.0f GB. InkChange never takes more than you allow here, and less when other "
+                         "programs need the card. More is faster; the pages look the same." % (card["name"], total / 1024)) if card else
+                         "No graphics card was found that InkChange can use.")
+        Pick(f, self.look, "", self.memory_var, list(named), width=min(420, self.wide), on_change=lambda: chosen()).pack(anchor="w")
+        hint = self.words(b, mt_perf.HINTS[now], self.look.small, "muted", wrap=self.wide)
+        hint.pack(anchor="w", pady=(self.px(4), 0))
+
+        def chosen():
+            gb = named[self.memory_var.get()]
+            mt_perf.choose(gb)
+            hint.configure(text=mt_perf.HINTS[gb] + " Counts from the next run.")
+        ram = mt_hardware.ram()["total_mb"]
+        good = mt_perf.ram_recommended(ram)
+        rams = {"%d GB%s" % (g, " (recommended)" if g == good else " (low-memory mode)" if g == 2 else ""): g for g in mt_perf.ram_options(ram)}
+        have = mt_perf.chosen_ram()[0]
+        self.ram_var = tk.StringVar(value=next((t for t, g in rams.items() if g == have), list(rams)[0]))
+        f = self._row_of(b, "System RAM", "This PC has %.0f GB. A run takes less when other programs need it." % (ram / 1024))
+        Pick(f, self.look, "", self.ram_var, list(rams), width=min(420, self.wide), on_change=lambda: chosen_ram()).pack(anchor="w")
+        hint_ram = self.words(b, mt_perf.RAM_HINTS[have], self.look.small, "muted", wrap=self.wide)
+        hint_ram.pack(anchor="w", pady=(self.px(4), 0))
+
+        def chosen_ram():
+            gb = rams[self.ram_var.get()]
+            mt_perf.choose(ram=gb)
+            hint_ram.configure(text=mt_perf.RAM_HINTS[gb] + " Counts from the next run.")
+        Button(self._row_of(b, "Test This PC", "Measures the graphics card, the memory and the disk. It takes a few seconds."),
+               self.look, "Check This PC\u2026", self._open_performance).pack()
 
     CARDS = ("The strong card (recommended)", "The built-in chip (slower, saves power)")
 
@@ -1320,8 +1367,7 @@ class Screens:
         import mt_perf
         m = mt_hardware.ram()
         out = ["InkChange %s, %s" % (mt_update.here()["version"], "installed" if mt_home.INSTALLED else "unpacked"), mt_cards.report(),
-               "RAM %.0f GB, %.1f free; %s; graphics card %s" % (m["total_mb"] / 1024, m["free_mb"] / 1024, "full power" if mt_perf.state().get("mode") == "full"
-                                                                 else "saving memory", "on" if self.gpu_var.get() else "off")]
+               "RAM %.0f GB, %.1f free; %s; graphics card %s" % (m["total_mb"] / 1024, m["free_mb"] / 1024, "up to %d GB of graphics memory" % mt_perf.chosen()[0], "on" if self.gpu_var.get() else "off")]
         log = "".join(self._runs[-1]["chunks"]) if self._runs else ""
         bad = [x.strip() for x in log.splitlines() if re.search(r"STOPPED|\bERROR\b|Error\b|\[!\]|could not|cannot run|Traceback|out of memory|code \d", x) and " => " not in x]
         out += ["", "Last errors:"] + ([clean_of_names(x)[:300] for x in dict.fromkeys(bad)][-8:] or ["none"])

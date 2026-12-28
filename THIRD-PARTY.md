@@ -26,8 +26,8 @@ Everything below belongs to its authors, keeps its name and stays under its lice
 | File | Made by | Licence |
 |---|---|---|
 | `models/translator/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q4_K_P.gguf` | Google (Gemma 4), changed by HauhauCS: huggingface.co/HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive | listed as "gemma"; Google's original is Apache-2.0 |
-| `models/inpainting/lama-manga-dynamic.onnx` | dreMaz (AnimeMangaInpainting, MIT), exported by ogkalu: huggingface.co/ogkalu/lama-manga-onnx-dynamic | Apache-2.0 |
-| `models/ocr/baberu/*` | Baberu OCR (huggingface.co/genshiai-daichi/baberu-ocr), decoders exported again for batches; trained with Manga109-s and COO | Apache-2.0, see the LICENSE file there |
+| `models/inpainting/lama-ink.onnx` | LaMa (advimman, Apache-2.0) for manga by dreMaz (AnimeMangaInpainting, MIT), exported by ogkalu: huggingface.co/ogkalu/lama-manga-onnx-dynamic. **Changed by InkChange:** trained further on 2026-12-27 on drawings made by our own code, and a fault of the exported file is put right while loading | Apache-2.0 |
+| `models/ocr/ink/*` | Baberu OCR v1.2 (huggingface.co/genshiai-daichi/baberu-ocr); its author trained it with Manga109-s and COO. **Changed by InkChange:** trained further on 2026-12-28 on lettering made by our own code (no page of any book), mixed half and half with the original weights, decoders exported again for batches | Apache-2.0, see the LICENSE file there |
 | `models/judge/qic_page.onnx` (part of QIC) | the vision encoder of Qwen3.5-0.8B by the Qwen team, Alibaba (huggingface.co/Qwen/Qwen3.5-0.8B, GGUF by Unsloth), cut out and written as ONNX by `Tools/dev/converters/cut_qwen_eye.py`; weights unchanged. The judge on top (`app/mtengine/eye.npz`) is our own | Apache-2.0 |
 | `models/judge/qic.gguf`, `qic_eyes.gguf` (part of QIC) | built on Qwen3.5-0.8B by the Qwen team, Alibaba (GGUF by Unsloth). All layers unchanged; only the word list is cut to the words of our own questions by `Tools/dev/converters/fewer_words.py` | Apache-2.0 |
 

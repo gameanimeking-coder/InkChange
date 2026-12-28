@@ -9,6 +9,7 @@ Parts:
     OpenAI-compatible and native Gemini REST clients.
 """
 
+import mt_trouble
 import logging
 import os
 import re
@@ -776,6 +777,7 @@ class _ChatTranslator(_Translator):
                 return mt_context.swap_names(self, prompt)
             except Exception:
                 # Book context is optional and must not stop translation.
+                mt_trouble.note()
                 return prompt
         return prompt
 

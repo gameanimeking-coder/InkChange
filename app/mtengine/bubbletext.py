@@ -9,6 +9,7 @@ mt_moans.py for what is a moan, a sound, a word.
 """
 from __future__ import annotations
 
+import mt_trouble
 import os
 import re
 
@@ -107,6 +108,7 @@ def _whole(image, unit, others=()):
         for *_b, heart in mt_typeset.find_hearts(image, full, black=False):
             ink &= ~heart[y0:y0 + ink.shape[0], x0:x0 + ink.shape[1]]
     except Exception:
+        mt_trouble.note()
         pass                                    # with its hearts, then
     # drop dust, but keep a stroke whole when part of it is solid: the bar of 一
     # is one pixel thin and stayed on the page
@@ -188,11 +190,24 @@ def complete(image, units, added, raw_mask, reader, log=lambda s: None, whole=No
         if large and len(t) <= 3 and not mt_moans.is_said(u.text) and re.fullmatch(r"[ぁ-ゖァ-ヺー]+", t) and (behind(box, over, "person") or behind(box, over, "scenery")):
             return True
         return mt_moans.is_moan(u.text) and not re.search("[？?]", u.text) and bool(large or behind(box, over, "person"))
+    from .tails import _letter
+    speech = [_letter(u.text, _box(u)) for u in units if u.prob >= 0.8 and mt_bubbles.bubble_of(_box(u), det) is not None]
+    speech = float(np.median(speech)) if len(speech) >= 3 else 0.0
     for u in units:
         box, new = _box(u), all(id(m) in added for m in u.members)
         inside = mt_bubbles.bubble_of(box, det) is not None
+        # letters more than two and a half times as large as the page's speech: a sound by the dictionary, or read
+        # unsurely (オ as へぇ, 0.6) -> the artist's, whatever paper it stands on
+        if speech and _letter(u.text, box) > 2.5 * speech and (mt_moans.is_sound(u.text) or u.prob < 0.8) and not _KANJI.search(u.text or ""):
+            inside = False
+            if not mt_moans.is_sound(u.text):
+                log("left as drawn (large and unsure): %s" % u.text)
+                sounds.note(drawn, u)
+                continue
         named = u.prob >= 0.8 and re.sub(r"[^\w]", "", u.text) in names
-        if not inside and not named and (mt_moans.is_sound(u.text) or (over and in_the_picture(u, box)) or (new and not (_KANJI.search(u.text) and u.prob >= 0.8))):
+        # a katakana word in a frame of its own is a name on a map or a sign, no sound (group.fields)
+        framed = (getattr(u, "_mt_home", None) or (0, False, False))[2] and len(mt_moans.bare(u.text)) >= 3 and u.prob >= 0.8 and not mt_moans.is_drawn(u.text)
+        if not inside and not named and not framed and (mt_moans.is_sound(u.text) or (over and in_the_picture(u, box)) or (new and not (_KANJI.search(u.text) and u.prob >= 0.8))):
             log("left as drawn (a sound in the artwork): %s" % u.text)
             had = len(drawn)
             sounds.note(drawn, u)
@@ -229,6 +244,21 @@ def complete(image, units, added, raw_mask, reader, log=lambda s: None, whole=No
     return reread.bubbles(image, kept, det, impacts, reader, log, whole, drawn, raw_mask)
 
 
+def is_title(text):
+    """Could this be the name of a book? A name is made of nouns (魔力ゼロの最強賢者); who speaks says I and you, has verbs and
+    ends in ! or ... By size alone a dozen pages of a magazine kept their speech in Japanese (2026-12-28)"""
+    import mt_context
+    t = "".join((text or "").split())
+    if not t or re.search("[！？!?…。、]|．{2,}|[ー―]$", t):
+        return False
+    try:
+        words = [(w.surface, getattr(w.feature, "pos1", "")) for w in mt_context._tag(t)]
+    except Exception:                                # no dictionary: by its letters
+        mt_trouble.note()
+        return len(re.findall("[ぁ-ゖ]", t)) <= 0.34 * len(t)
+    return all(p in ("名詞", "接頭辞", "接尾辞", "形状詞", "補助記号", "記号", "空白") or p == "助詞" and s in "のと" for s, p in words)
+
+
 def without_logos(image, regions, det, log=lambda s: None):
     """-> the regions without the title logo of a title page, and what stands in it.
 
@@ -237,14 +267,20 @@ def without_logos(image, regions, det, log=lambda s: None):
     A title page has no speech bubble with text, and the logo's letters lie side by side,
     huge; a shout that size runs top to bottom."""
     boxes = [_box(r) for r in regions]
-    if any(mt_bubbles.bubble_of(b, det or []) is not None for b in boxes):
+    if any(i is not None and not mt_bubbles.is_sign(i, det) for i in (mt_bubbles.bubble_of(b, det or []) for b in boxes)):
         return regions
+    c = np.asarray(image)[::4, ::4, :3].astype(np.int16)
+    cover = float((c.max(axis=2) - c.min(axis=2) > 50).mean()) > 0.25
     logos = []
     for r, b in zip(regions, boxes):
         rows = [q for q in np.asarray(r.lines, np.int64).reshape(-1, 4, 2)]
         size = max(min(int(np.ptp(q[:, 0])), int(np.ptp(q[:, 1]))) for q in rows)
-        flat = sum(np.ptp(q[:, 0]) for q in rows) >= sum(np.ptp(q[:, 1]) for q in rows)
-        if size >= 0.04 * image.shape[0] and flat:
+        # a caption of three rows is one block: its height was taken for a letter's, and four pages stayed Japanese (2026-12-28)
+        size = min(size, 1.1 * (sum(int(np.ptp(q[:, 0])) * int(np.ptp(q[:, 1])) for q in rows) / max(1, len("".join((r.text or "").split())))) ** 0.5)
+        # on a cover in colour it may run downwards as well (d 001)
+        flat = cover or sum(np.ptp(q[:, 0]) for q in rows) >= sum(np.ptp(q[:, 1]) for q in rows)
+        # what stands in a bubble or a frame is no logo, on a cover either
+        if size >= 0.04 * image.shape[0] and flat and mt_bubbles.bubble_of(b, det or []) is None and (cover or is_title(r.text)):
             logos.append((b, size))
     if not logos:
         return regions
@@ -252,7 +288,7 @@ def without_logos(image, regions, det, log=lambda s: None):
     for r, b in zip(regions, boxes):
         # its own subtitle: over, in or right under it, not a sentence elsewhere on the page
         # and as short as one: an afterword of 80 letters under its heading stayed Japanese (2026-12-27)
-        if len("".join((r.text or "").split())) <= 40 and any(b[0] < q[2] and b[2] > q[0] and b[1] < q[3] + 0.6 * size and b[3] > q[1] - 0.6 * size for q, size in logos):
+        if cover and len(logos) > 1 or mt_bubbles.bubble_of(b, det or []) is None and len("".join((r.text or "").split())) <= 40 and any(b[0] < q[2] and b[2] > q[0] and b[1] < q[3] + 0.6 * size and b[3] > q[1] - 0.6 * size for q, size in logos):
             log("left as drawn (the title): %s" % r.text)
         else:
             kept.append(r)

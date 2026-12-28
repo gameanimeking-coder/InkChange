@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import os
 
+import mt_trouble
+
 from . import tails
 from .faults import Faults
 from .memory import ROUNDS, UNCLEAR, Memory, Page, Store
@@ -23,11 +25,13 @@ from .memory import ROUNDS, UNCLEAR, Memory, Page, Store
 
 def settings(engine):
     """What a reading depends on: other settings read the book again."""
-    skip = {"MT_STOP_FILE", "MT_RESULT_DIR", "MT_PERF", "MT_OCR_BATCH", "MT_READ_DIR", "MT_TS_DUMP", "MT_TS_DUMP_GOES_ON",
+    skip = {"MT_STOP_FILE", "MT_RESULT_DIR", "MT_PERF", "MT_PERF_GB", "MT_PERF_RAM", "MT_PAINTER_SIZES", "MT_JUDGE_TWIN", "MT_OCR_BATCH", "MT_READ_DIR", "MT_TS_DUMP", "MT_TS_DUMP_GOES_ON",
             # only how the English is drawn and saved: a new letter size read the whole book again
             "MT_FILL", "MT_MIN_FONT", "MT_TS_UPPER", "MT_TS_SCALE", "MT_TS_MIN_FONT", "MT_TS_FIXED", "MT_TS_OFFSET",
             "MT_TS_SHRINK", "MT_TS_GROW", "MT_TS_NOWM", "MT_TYPESET", "MT_LOSSLESS_WEBP", "MT_CARD"}
-    return (engine.config["detector"], "our finder", engine.target_lang, bool(os.environ.get("MT_TS_DUMP", "").strip()),
+    import mt_baberu
+    ours = "our finder, our reader" if mt_baberu.MODEL_DIR == mt_baberu.OURS else "our finder"
+    return (engine.config["detector"], ours, engine.target_lang, bool(os.environ.get("MT_TS_DUMP", "").strip()),
             sorted((k, v) for k, v in os.environ.items() if k.startswith("MT_") and k not in skip))
 
 
@@ -47,6 +51,7 @@ class Book:
         self.memory = Memory()
         self.faults = Faults()                             # this book's, like the memory
         self.ready = set()                                 # pages finished and saved
+        self.english = {}                                  # file of a page -> its texts, translated (translate())
         self.keys, self.better = {}, {}                    # job -> its file; file -> {unit: (text, prob)}
         self.people = set()
         self.marks = []                                    # stamps.py: names of web sites on the pages
@@ -70,6 +75,7 @@ class Book:
                 page = Page()
             engine.log.info("Reading the book (%s): %d of %d" % (name, n, len(jobs)))
             self.now = self.keys[job]
+            mt_trouble.PAGE = str(name_of(job))
             if step == "new":
                 after = jobs[n] if n < len(jobs) else None
                 engine.next_picture = (lambda j: lambda: self.load(j))(after) if after is not None and after not in self.keys else None
@@ -106,9 +112,12 @@ class Book:
                 self.keys[job] = key
                 self.ready.add(job)
         engine.keep = {"detector"}
+        engine.release("inpainter")                        # of the book before this one
         self._each(jobs, "finding the text", "new", engine.find_text)
         engine.keep = {"reader", "panel_finder"}
         engine.release("detector")
+        if hasattr(engine.__dict__.get("detector"), "rest"):
+            engine.detector.rest()
         self._each(jobs, "reading it", "found", engine.read_text)
         self._second(jobs)
         self._each(jobs, "joining the lines", "read", self._join)
@@ -215,12 +224,33 @@ class Book:
         if check:
             self.faults.regions(picture, page, self.engine.log.info, self.engine.reader)
 
+    def translate(self, jobs):
+        """The whole book in one go: the built-in translator is loaded once and has the memory to itself; after it the
+        painter. Page by page both changed places every time (2026-12-28). Kept only for this run: another translator
+        next time starts afresh."""
+        import pickle
+        engine = self.engine
+        engine.release("detector", "reader", "panel_finder", "inpainter")
+        for n, job in enumerate(jobs, 1):
+            page = self.page(job)
+            if page is None or not page.regions:
+                continue
+            engine.log.info("Translating the book: %d of %d" % (n, len(jobs)))
+            mt_trouble.PAGE = str(name_of(job))
+            done = []
+            if engine.guarded(lambda: done.append(engine._translate(page.regions))):      # one that fails is asked again when its turn comes
+                self.english[self.keys[job]] = pickle.dumps(done[0], protocol=5)
+        engine.close()
+
     def page(self, job):
         """The page as read, fresh from disk (a failed translation may have changed the last one)."""
         page = self.store.load(self.keys[job]) if job in self.keys else None
         if page is None or page.step != "joined":
             return None
         page.marks = [m for m in self.marks if m.only is None or m.only is job or m.only == job]
+        if self.keys[job] in self.english:
+            import pickle
+            page.regions, page.english = pickle.loads(self.english[self.keys[job]]), True
         return page
 
     def finished(self, job):
