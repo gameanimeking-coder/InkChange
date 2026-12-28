@@ -1204,7 +1204,25 @@ class Screens:
         self.words(b, "The built-in AI works on this PC, without internet and without limits. You can use another one instead: one on this PC, "
                       "or one in the cloud with your own key.", colour="muted", wrap=self.wide).pack(anchor="w")
         Pick(self._row_of(b, "Translator"), self.look, "", self.translator_var, self._translator_choices, shown=self._translator_name, width=min(420, self.wide)).pack()
+        from mtengine import builtin
+        there = builtin.here()
+        row = self._row_of(b, "Built-in Models", "Switch on the one you want; the other one goes off. It is the same choice as in the list above and in the main window. "
+                                                 "Only the one that is on is ever in the memory. If there is only one, it can be switched off altogether.")
+        for k, m in builtin.MODELS.items():
+            f = tk.Frame(row, bg=row["bg"])
+            f.pack(anchor="w", pady=self.px(2))
+            name = "%s, %.1f GB" % (m["name"], m["size"] / 1e9)
+            if k in there:
+                mine = builtin.own_files(k)
+                on = tk.BooleanVar(value=self.BUILTIN_MODELS.get(self.translator_var.get()) == k)
+                Switch(f, self.look, name, on, "On this PC" if mine else "In LM Studio's folder", width=320, on_change=lambda k=k: self._toggle_model(k)).pack(side="left")
+                if mine:
+                    Button(f, self.look, "Delete\u2026", lambda k=k: self._delete_model(k), pad=(14, 6)).pack(side="left")
+            else:
+                self.words(f, name, colour="muted").pack(side="left", padx=(0, self.px(14)))
+                Button(f, self.look, "Download\u2026", lambda k=k: self._open_model_download(k, self._fill_option), pad=(14, 6)).pack(side="left")
         Button(self._row_of(b, "Other AIs"), self.look, "AI Setup\u2026", self._open_ai_setup).pack()
+        self._switch(b, "I Use My Own AI", self.own_ai_var, "One on this PC, with LM Studio or a similar program, or one in the cloud. Both built-in models can be deleted then.", on_change=self._own_ai_changed)
         self._switch(b, "Same Page, Same Words", self.steady_var, "For the other AIs: the same page is translated the same way each time. The built-in AI always does that.")
 
     def _option_speed(self, b):
@@ -1319,6 +1337,7 @@ class Screens:
             ("InkChange Font", "Narrow, Regular, Slim and Tall", "SIL OFL 1.1"))
     OTHERS = (("Qwen3.5-0.8B", "The model QIC is built on. By the Qwen team, Alibaba; its weights are unchanged", "Apache 2.0"),
               ("Gemma 4 E4B", "The built-in translator. By Google, changed by HauhauCS", "Listed as Gemma; Google's original Apache 2.0"),
+              ("Qwen3.5 4B", "The other built-in translator to choose. By the Qwen team, Alibaba, changed by HauhauCS", "Apache 2.0"),
               ("Baberu OCR", "Reads the Japanese. By genshiai-daichi", "Apache 2.0"),
               ("Manga LaMa", "Redraws artwork behind the text. By dreMaz, exported by ogkalu", "MIT, Apache 2.0"),
               ("Noto Sans Mono CJK", "The font for Japanese, Chinese and Korean. By Adobe", "SIL OFL 1.1"),
@@ -1671,5 +1690,7 @@ class Screens:
             self.tray.message(end["title"], end["text"])
 
     def _translator_name(self, label):
+        if label in self.BUILTIN_MODELS:
+            return "Built-in AI: " + {"gemma": "Gemma 4", "qwen": "Qwen3.5"}[self.BUILTIN_MODELS[label]]
         name = label[len(self.PROVIDER_PREFIX):] if label.startswith(self.PROVIDER_PREFIX) else label.split("  (")[0]
-        return name + (", offline" if name == "Built-in AI" else "")
+        return name

@@ -30,9 +30,11 @@ HOW TO USE IT
 THE TRANSLATOR
 --------------
   Built-in AI ... works offline, no account, no limits. It needs one
-                  download of 5.4 GB: the installer does it if you tick
-                  it, else the app asks the first time. It uses about
-                  3.5 GB of graphics memory while it translates.
+                  download, and you choose which: Gemma 4 E4B (5.4 GB)
+                  or Qwen3.5 4B (3.5 GB). The installer asks, the zip
+                  version asks at its first start. Add the other one,
+                  switch or delete under Options, Translator. They use about 3.5 and 4 GB of
+                  graphics memory while they translate.
   Other AIs ..... Options, Translator, AI Setup. In the cloud with your
                   own key (OpenAI, Claude, Gemini, Grok, DeepSeek and
                   others) or a program on this PC (LM Studio, Ollama

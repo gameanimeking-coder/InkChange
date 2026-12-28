@@ -437,7 +437,7 @@ def test_providers(src):
     """Malformed or stale provider entries must never crash the app."""
     section("bring your own AI")
     import mt_services
-    ns = extract(src, ["TRANSLATORS", "PROVIDER_PREFIX"])
+    ns = extract(src, ["TRANSLATORS", "PROVIDER_PREFIX", "NO_TRANSLATOR"])
     ns["mt_services"] = mt_services
     body = re.search(r"\n    def _providers\(self.*?\n    def _tkey\(self.*?\n\n",
                      src, re.S)
@@ -763,6 +763,35 @@ def test_builtin():
     section("built-in AI")
     from mtengine import builtin as B
     chk("its program is in the app", os.path.isfile(B.server_path()), B.server_path())
+    was = os.environ.pop("MT_BUILTIN_MODEL", None)
+    plain = B.chosen()
+    os.environ["MT_BUILTIN_MODEL"] = "qwen"
+    other = B.chosen()
+    os.environ["MT_BUILTIN_MODEL"] = "no such one"
+    chk("the window's choice of model counts, an unknown one is the default", (plain, other, B.chosen()) == ("gemma", "qwen", "gemma"))
+    os.environ.pop("MT_BUILTIN_MODEL")
+    if was is not None:
+        os.environ["MT_BUILTIN_MODEL"] = was
+    ended = []
+
+    class Loaded(B.Server):                                    # one is loaded, the other is chosen
+        def stop(self):
+            ended.append(self.which)
+            self.process = None
+    s, gone = Loaded(), B.missing
+    s.process, s.which, B.missing = type("P", (), {"poll": lambda self: None})(), "gemma", lambda which=None: "model"
+    s.start()
+    still = list(ended)
+    os.environ["MT_BUILTIN_MODEL"] = "qwen"
+    try:
+        s.start()
+    except B.BuiltinError:
+        pass
+    B.missing = gone
+    os.environ.pop("MT_BUILTIN_MODEL")
+    if was is not None:
+        os.environ["MT_BUILTIN_MODEL"] = was
+    chk("the same model stays loaded; for the other one the first is ended before anything is loaded", (still, ended) == ([], ["gemma"]), str((still, ended)))
     said = ["Welcome home, Grandma!", "Sorry, my parents will be back soon.", "Can we have sex here?",
             "Don't make her wear that.", "I finished my homework early.", "Let's get some ice cream."]
 
@@ -1826,8 +1855,8 @@ def test_installer():
     if not os.path.isfile(p):
         return
     iss = io.open(p, encoding="utf-8").read()
-    chk("the same model file, size and sum", all(str(v) in iss for v in (
-        builtin.MODEL_FILE, builtin.MODEL_REPO, builtin.MODEL_SIZE, builtin.MODEL_SHA256)))
+    chk("the same model files, sizes and sums, and each can be chosen", all(str(m[v]) in iss for m in builtin.MODELS.values() for v in ("file", "repo", "size", "sha256"))
+        and all('"model\\%s"' % k in iss and "Fetched := '%s'" % k in iss for k in builtin.MODELS))
     chk("no settings, lists or pages go along", all(n in iss for n in (
         "gui_settings.json", "_manual", "_manual_one", "glossary*.txt", "_preview_out", "_gpt_config.json", "_timings.log" if "_timings.log" in iss else "*.log")))
     stale = [f for r, _d, fs in os.walk(HERE) for f in fs if f.endswith(".pyc")

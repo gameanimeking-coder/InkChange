@@ -111,8 +111,12 @@ TRANSLATORS = {
     # set up. Every other AI, on this PC or in the cloud, is set up in the
     # "AI setup" window (mt_aisetup.py) and joins this list.
     "Built-in AI  (offline, free - no setup)": "builtin",
+    "Built-in AI  (Qwen3.5 4B)": "builtin",
 }
+# which model of mtengine/builtin.py each of them is; the first label is older than the choice (user, 2026-12-28)
+BUILTIN_MODELS = {"Built-in AI  (offline, free - no setup)": "gemma", "Built-in AI  (Qwen3.5 4B)": "qwen"}
 PROVIDER_PREFIX = "My AI:  "
+NO_TRANSLATOR = "No Translator  (switched off)"          # the only built-in model was switched off in the options
 
 DETECTORS = {
     "Default  (Vulkan GPU, recommended)": "default_vulkan",
@@ -544,6 +548,7 @@ class App(mt_screens.Screens):
     SHELF, PRIVATE = SHELF, PRIVATE
     ROOT, TEXT_SIZE_PREF, SENSITIVITY, BOX_PADDING = ROOT, TEXT_SIZE_PREF, SENSITIVITY, BOX_PADDING
     UPSCALES, INPAINT_SIZES, WM_FILLS, PROVIDER_PREFIX = UPSCALES, INPAINT_SIZES, WM_FILLS, PROVIDER_PREFIX
+    BUILTIN_MODELS = BUILTIN_MODELS
     list_all_images, looks_like_image = staticmethod(list_all_images), staticmethod(looks_like_image)
     natural_key, parse_dnd_paths = staticmethod(natural_key), staticmethod(parse_dnd_paths)
     frac_box_to_px, _fonts_here = staticmethod(frac_box_to_px), staticmethod(lambda: list(fonts_here()))
@@ -667,6 +672,9 @@ class App(mt_screens.Screens):
         """Every setting, once; the window can be built again round them."""
         get = self.settings.get
         self.translator_var = tk.StringVar(value=self._choice("translator", self._translator_choices(), 0))
+        self.own_ai_var = tk.BooleanVar(value=bool(get("own_ai")))
+        self._right_model()
+        self.translator_var.trace_add("write", self._translator_changed)
         self.lang_var = tk.StringVar(value=self._choice("lang", LANGS, 0))
         # 1.0.0 saved to Documents by itself, also when that was in OneDrive: leave it once. Who
         # chooses that folder after this keeps it
@@ -713,6 +721,7 @@ class App(mt_screens.Screens):
             self.notice("The update did not work, everything is as before: %s" % got.get("why", ""), bad=True)
         if self.update_var.get() and not mt_update.source_folder():
             self._ask_for_news()
+        self.root.after(1200, self._offer_model)
 
     def _on_root_configure(self, e):
         if e.widget is not self.root or self.settings.get("dpi_scale"):
@@ -833,6 +842,9 @@ class App(mt_screens.Screens):
         d = dict(TRANSLATORS)
         for p in self._providers():
             d[PROVIDER_PREFIX + p["name"]] = mt_services.engine_key(p)
+        now = self.translator_var.get() if hasattr(self, "translator_var") else self.settings.get("translator")
+        if now == NO_TRANSLATOR:                     # in the list only while it is so
+            d[NO_TRANSLATOR] = "off"
         return d
 
     def _active_provider(self):
@@ -844,6 +856,91 @@ class App(mt_screens.Screens):
                 if p.get("name") == want:
                     return p
         return None
+
+    def _builtin_model(self):
+        """Which built-in model is chosen: "gemma" or "qwen"."""
+        return BUILTIN_MODELS.get(self.translator_var.get(), "gemma")
+
+    def _use_model(self, which):
+        self.translator_var.set({v: k for k, v in BUILTIN_MODELS.items()}[which])
+
+    def _right_model(self):
+        """At the start: the built-in model that was ticked in the installer, once; and when the chosen one is not on this
+        PC but the other is, that one. Whoever uses another AI keeps it."""
+        if self.translator_var.get() not in BUILTIN_MODELS:
+            return
+        from mtengine import builtin
+        there, (ticked, mark) = builtin.here(), builtin.from_setup()
+        if mark and mark != self.settings.get("setup_choice"):
+            self.settings["setup_choice"] = mark
+            if ticked in builtin.MODELS:
+                self._use_model(ticked)
+        elif there and self._builtin_model() not in there:
+            self._use_model(there[0])
+
+    # ---- the built-in models in the options (user, 2026-12-28) ----
+    def _toggle_model(self, which):
+        """The switch beside a model, the same choice as the list in the main window. One on, the other off, and the other way
+        round; the only one there is can be switched off, and then no built-in translator is used at all."""
+        from mtengine import builtin
+        if BUILTIN_MODELS.get(self.translator_var.get()) != which:
+            self._use_model(which)
+        else:
+            others = [k for k in builtin.here() if k != which]
+            if others:
+                self._use_model(others[0])
+            else:
+                self.translator_var.set(NO_TRANSLATOR)
+        self._save_quietly()
+
+    def _translator_changed(self, *_a):
+        if self.place == "options" and self.option == "Translator":
+            self.root.after_idle(self._refresh_models)
+
+    def _refresh_models(self):
+        if self.place == "options" and self.option == "Translator" and self.option_room.winfo_exists():
+            self._fill_option()
+
+    def _delete_model(self, which):
+        from mtengine import builtin
+        name, others = builtin.MODELS[which]["name"], [k for k in builtin.here() if k != which]
+        if self.busy:
+            self.notice("Not while a translation is running.", bad=True)
+            return
+        if not others and not self.own_ai_var.get():
+            messagebox.showinfo("Built-in AI", "%s is the only translator on this PC, so it stays.\n\nFetch the other one first, or turn on "
+                                "\"I Use My Own AI\" below if you translate with a program like LM Studio or with a cloud service." % name)
+            return
+        if not others and not self._providers():
+            messagebox.showinfo("Built-in AI", "Set up your own AI first, under AI Setup. Without it InkChange could not translate any more.")
+            return
+        if not messagebox.askyesno("Built-in AI", "Delete %s from this PC? That frees %.1f GB.\n\nYou can fetch it again later." % (name, builtin.MODELS[which]["size"] / 1e9),
+                                   default="no", icon="warning"):
+            return
+        left = builtin.delete(which)
+        if which not in builtin.here() and (not others or BUILTIN_MODELS.get(self.translator_var.get()) == which):
+            if others:
+                self._use_model(others[0])
+            else:
+                if not self._active_provider():
+                    self.translator_var.set(PROVIDER_PREFIX + self._providers()[0]["name"])
+        self._save_quietly()
+        self.notice("%s could not be deleted. Is another program using it?" % name if left else "%s is deleted." % name, bad=bool(left))
+        self._refresh_models()
+
+    def _own_ai_changed(self):
+        self._save_quietly()
+        if self.own_ai_var.get() and not self._providers():
+            self._open_ai_setup()
+
+    def _offer_model(self):
+        """A copy from the zip had no setup to ask which translator to fetch: ask at the first start, once."""
+        from mtengine import builtin
+        if mt_home.INSTALLED or self.busy or self.settings.get("model_offered") or self.own_ai_var.get() or self._tkey() != "builtin" or builtin.here():
+            return
+        self.settings["model_offered"] = True
+        self._save_quietly()
+        self._open_model_download()
 
     def _tkey(self):
         """Engine translator key for the current selection."""
@@ -1261,6 +1358,8 @@ class App(mt_screens.Screens):
             "tray_told": bool(self.settings.get("tray_told")),
             "panels": [n for n in self.PANELS if self.panel_vars[n].get()], "show_log": False, "close_to_tray": bool(self.tray_var.get()),
             "pace": self.settings.get("pace") or {},
+            "own_ai": bool(self.own_ai_var.get()),
+            "setup_choice": self.settings.get("setup_choice") or "", "model_offered": bool(self.settings.get("model_offered")),
             "providers": self._providers(),
         }
 
@@ -1350,6 +1449,7 @@ class App(mt_screens.Screens):
         _fill, _grow, _ts_grow = opt(TEXT_SIZE_PREF, self.sizepref_var.get())
         env["MT_FILL"] = f"{_fill:.2f}"
         env["MT_TS_GROW"] = f"{_ts_grow:.2f}"
+        env["MT_BUILTIN_MODEL"] = self._builtin_model()
         prov = self._active_provider()
         if prov:
             env.update(mt_services.engine_env(prov))
@@ -1361,51 +1461,63 @@ class App(mt_screens.Screens):
         if translator_key != "builtin":
             return True
         from mtengine import builtin
-        gone = builtin.missing()
+        gone = builtin.missing(self._builtin_model())
         if gone == "program":
             messagebox.showerror("Built-in AI", "The program that runs the built-in AI is missing:\n"
                                  + builtin.server_path() + "\n\nCopy it back from a backup.")
             return False
         if gone:
-            self._open_model_download()
+            self._open_model_download(self._builtin_model() if builtin.here() else None)
             return False
         import mt_hardware
         busy = mt_hardware.ai_programs()
         if busy:
             return messagebox.askyesno(
                 "Another AI is loaded",
-                "%s is holding %.1f GB of graphics memory.\n\nThe built-in AI needs about 3.5 GB of "
+                "%s is holding %.1f GB of graphics memory.\n\nThe built-in AI needs about %s GB of "
                 "its own. Running both is slower and can fill the card.\n\nTip: close it or unload its "
                 "model first (another run of this app: wait until it is done).\n\nStart anyway?"
-                % (busy[0][0], busy[0][1] / 1024.0), default="no", icon="warning")
+                % (busy[0][0], busy[0][1] / 1024.0, builtin.MODELS[self._builtin_model()]["card"]), default="no", icon="warning")
         return True
 
-    def _open_model_download(self):
-        """One-time download of the built-in model. It can be stopped and
-        goes on later where it was."""
+    def _open_model_download(self, which=None, after=None):
+        """One-time download of a built-in model. It can be stopped and goes on later where it was. While there is none on
+        this PC the user chooses which (2026-12-28), and that one is used then; later the other can be fetched in the options."""
         from mtengine import builtin
+        first = which is None and not builtin.here()
+        pick = tk.StringVar(value=which or self._builtin_model())
+
+        def line(k):
+            m = builtin.MODELS[k]
+            return "%s  -  %.1f GB, uses about %s GB of graphics memory" % (m["name"], m["size"] / 1e9, m["card"])
         win = tk.Toplevel(self.root)
         win.title("Built-in AI")
         win.transient(self.root); win.grab_set()
         frm = ttk.Frame(win, padding=14); frm.pack(fill="both", expand=True)
         ttk.Label(frm, justify="left", text=(
             "The built-in AI translates on this PC: no internet, no account, no limit.\n"
-            "It needs one download first:\n\n"
-            "    Gemma 4 E4B (uncensored)  -  5.4 GB, from huggingface.co\n\n"
-            "It uses about 3.5 GB of graphics memory while it translates.")
+            + ("It needs one download first, from huggingface.co. Which one do you want?\n"
+               "You can fetch the other one later and switch: Options, Translator." if first else
+               "This one is fetched from huggingface.co:\n\n    " + line(pick.get())))
         ).grid(row=0, column=0, columnspan=2, sticky="w")
-        bar = ttk.Progressbar(frm, maximum=1000); bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(12, 4))
+        radios = []
+        if first:
+            box = ttk.Frame(frm); box.grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
+            for k in builtin.MODELS:
+                radios.append(ttk.Radiobutton(box, text=line(k), value=k, variable=pick))
+                radios[-1].pack(anchor="w", pady=2)
+        bar = ttk.Progressbar(frm, maximum=1000); bar.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 4))
         msg = tk.StringVar(value="")
-        ttk.Label(frm, textvariable=msg, wraplength=440, justify="left").grid(row=2, column=0, columnspan=2, sticky="w")
+        ttk.Label(frm, textvariable=msg, wraplength=440, justify="left").grid(row=6, column=0, columnspan=2, sticky="w")
         state = {"stop": False, "on": False, "done": 0, "total": 1, "end": None, "t": 0.0, "from": 0}
 
-        def work():
+        def work(which):
             try:
                 def step(done, total):
                     if not state["from"]:
                         state["from"] = done
                     state["done"], state["total"] = done, total
-                ok = builtin.download(step, lambda: state["stop"])
+                ok = builtin.download(step, lambda: state["stop"], which)
                 state["end"] = "ready" if ok else "Stopped. It goes on from here next time."
             except Exception as e:
                 state["end"] = str(e)
@@ -1427,30 +1539,44 @@ class App(mt_screens.Screens):
             state["on"] = False
             if state["end"] == "ready":
                 win.destroy()
-                messagebox.showinfo("Built-in AI", "Ready. Click Translate to start.")
+                if first:
+                    self._use_model(pick.get())
+                    self._save_quietly()
+                if after:
+                    after()
+                messagebox.showinfo("Built-in AI", "Ready. Click Translate to start." if self._builtin_model() == pick.get() and self._tkey() == "builtin"
+                                    else "Ready. Choose it in the list of translators to use it.")
                 return
             msg.set(state["end"]); b_go.config(state="normal")
+            for r in radios:
+                r.config(state="normal")
 
         def go():
-            free = shutil.disk_usage(SHELF).free
-            if free < builtin.MODEL_SIZE + 1e9:
-                msg.set("There is not enough space on this drive: %.1f GB free, 6.5 GB needed." % (free / 1e9))
+            m, free = builtin.MODELS[pick.get()], shutil.disk_usage(SHELF).free
+            if free < m["size"] + 1e9:
+                msg.set("There is not enough space on this drive: %.1f GB free, %.1f GB needed." % (free / 1e9, m["size"] / 1e9 + 1))
                 return
             state.update(stop=False, on=True, end=None, t=time.time()); state["from"] = 0
             b_go.config(state="disabled"); msg.set("Connecting...")
-            threading.Thread(target=work, daemon=True).start(); poll()
+            for r in radios:
+                r.config(state="disabled")
+            threading.Thread(target=work, args=(pick.get(),), daemon=True).start(); poll()
 
         def close():
             state["stop"] = True
             win.destroy()
 
-        b_go = ttk.Button(frm, text="Download (5.4 GB)", style="Accent.TButton", command=go)
-        b_go.grid(row=3, column=0, sticky="w", pady=(12, 0))
-        ttk.Button(frm, text="Close", command=close).grid(row=3, column=1, sticky="e", pady=(12, 0))
+        b_go = ttk.Button(frm, text="Download", style="Accent.TButton", command=go)
+        b_go.grid(row=7, column=0, sticky="w", pady=(12, 0))
+        ttk.Button(frm, text="Close", command=close).grid(row=7, column=1, sticky="e", pady=(12, 0))
         win.protocol("WM_DELETE_WINDOW", close)
-        self._dl_ui = {"win": win, "msg": msg, "go": b_go}
+        self._dl_ui = {"win": win, "msg": msg, "go": b_go, "pick": pick, "radios": radios}
 
     def _needs_key_missing(self, translator_key):
+        if translator_key == "off":
+            messagebox.showinfo("InkChange", "No translator is switched on.\n\nSwitch on a built-in one under Options, Translator, or choose your own AI there.")
+            self.show_option("Translator")
+            return True
         prov = self._active_provider()
         why = mt_services.problem(prov) if prov else ""
         if why:
@@ -1508,7 +1634,7 @@ class App(mt_screens.Screens):
         self.translate_btn.config(state="disabled")
         self.preview_btn.config(state="disabled")
         self._start_run(title)
-        self._log("Translator: %s -> %s%s%s" % (job["translator"], job["language"], "  |  a marked spot is covered" if job["box"] else "",
+        self._log("Translator: %s -> %s%s%s" % (self._translator_name(self.translator_var.get()), job["language"], "  |  a marked spot is covered" if job["box"] else "",
                                                "  |  credits of websites are left out" if self.autowm_var.get() else ""))
         threading.Thread(target=self._worker, args=(job,), daemon=True).start()
 
@@ -1602,7 +1728,7 @@ class App(mt_screens.Screens):
             self._new_job = self._job(self.items, "", False)
             self._pausing, self.paused = False, 0.0
             self._save_quietly()
-            self._log("\nGoing on. Translator: %s -> %s" % (self._new_job["translator"], self._new_job["language"]))
+            self._log("\nGoing on. Translator: %s -> %s" % (self._translator_name(self.translator_var.get()), self._new_job["language"]))
             self._resume.set()
             self.show_scene()
             self._live_picture()

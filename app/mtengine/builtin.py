@@ -33,7 +33,7 @@ from ctypes import wintypes
 import requests
 
 from .exchange import ADDRESS, ADULT, ENGLISH, PROMPT, Exchange, _only_dots, _torn          # noqa: F401 (tests)
-from .paths import ROOT, model
+from .paths import _SEARCH, ROOT, model
 
 logger = logging.getLogger("translate")
 
@@ -43,6 +43,15 @@ MODEL_URL = "https://huggingface.co/%s/resolve/main/%s" % (MODEL_REPO, MODEL_FIL
 MODEL_SIZE = 5369246688
 MODEL_SHA256 = "05146429870f4ec4c16882f44bec29c51e4797463ad7080044a5c748cabb2486"
 VRAM_MB = 3700              # what the model needs while it is loaded
+# The built-in translators to choose from (user, 2026-12-28: "make it so I can switch the default model"). One at a time is
+# loaded, never two. The window says which one with MT_BUILTIN_MODEL.
+_QWEN = "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive"
+MODELS = {
+    "gemma": dict(name="Gemma 4 E4B", file=MODEL_FILE, repo=MODEL_REPO, size=MODEL_SIZE, card="3.5", sha256=MODEL_SHA256),
+    "qwen": dict(name="Qwen3.5 4B", file=_QWEN + "-Q6_K.gguf", repo="HauhauCS/" + _QWEN, size=3464055136, card="4",
+                 sha256="ba93c21300854075ab42655bc30dca82c7c6c958f511d1ec9ea2b3e750b4b75f"),
+}
+DEFAULT = "gemma"
 LINES_AT_ONCE = 20          # longer pages are sent in parts
 
 class BuiltinError(Exception):
@@ -53,9 +62,16 @@ def server_path():
     return os.path.join(ROOT, "runtime", "llama", "llama-server.exe")
 
 
-def find_model():
+def chosen(which=None):
+    """Which of MODELS is to be used: the one asked for, else the window's choice, else the default."""
+    which = which or os.environ.get("MT_BUILTIN_MODEL", "").strip().lower()
+    return which if which in MODELS else DEFAULT
+
+
+def find_model(which=None):
     """The model file: the app's own copy, else one LM Studio already has."""
-    own = model("translator", MODEL_FILE)
+    m = MODELS[chosen(which)]
+    own = model("translator", m["file"])
     home = os.path.expanduser("~")
     folders = [os.path.join(home, ".lmstudio", "models"), os.path.join(home, ".cache", "lm-studio", "models")]
     try:
@@ -63,30 +79,86 @@ def find_model():
             folders.insert(0, json.load(f).get("downloadsFolder") or folders[0])
     except (OSError, ValueError, AttributeError):
         pass
-    for path in [own] + [os.path.join(f, *MODEL_REPO.split("/"), MODEL_FILE) for f in folders]:
-        if os.path.isfile(path) and os.path.getsize(path) == MODEL_SIZE:
+    for path in [own] + [os.path.join(f, *m["repo"].split("/"), m["file"]) for f in folders]:
+        if os.path.isfile(path) and os.path.getsize(path) == m["size"]:
             return path
     return ""
 
 
-def download(progress=None, stopped=None):
+def here():
+    """The built-in models that are on this PC."""
+    return [k for k in MODELS if find_model(k)]
+
+
+def own_files(which):
+    """The app's own copies of a model, a half fetched one too. Never one of LM Studio's."""
+    names = [MODELS[which]["file"], MODELS[which]["file"] + ".part"]
+    return [p for p in (os.path.join(base, "translator", n) for base in _SEARCH for n in names) if os.path.isfile(p)]
+
+
+def delete(which):
+    """Takes a model off this PC. -> the files that are still there; none: done. An app in Program Files may not
+    delete there: then Windows asks the user for leave."""
+    locked = []
+    for path in own_files(which):
+        for _ in range(10):                          # the program that had it open is just ending
+            try:
+                os.remove(path)
+                break
+            except PermissionError:
+                time.sleep(0.2)
+            except OSError:
+                break
+        if os.path.isfile(path):
+            locked.append(path)
+    if locked and os.name == "nt" and not all(os.access(os.path.dirname(p), os.W_OK) and _may_write(os.path.dirname(p)) for p in locked):
+        ask = ctypes.WinDLL("shell32").ShellExecuteW
+        ask.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
+        ask.restype = ctypes.c_void_p
+        if (ask(None, "runas", os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"),
+                "/d /c del /q " + " ".join('"%s"' % p for p in locked), None, 0) or 0) > 32:
+            for _ in range(50):
+                if not any(map(os.path.isfile, locked)):
+                    break
+                time.sleep(0.2)
+    return own_files(which)
+
+
+def _may_write(folder):
+    import mt_home
+    return mt_home.can_write(folder)
+
+
+def from_setup():
+    """-> (model, mark): what was ticked in the installer. The mark is new with every installation that fetched one."""
+    try:
+        with open(model("translator", "choice.txt"), encoding="utf-8-sig") as f:
+            mark = f.read(200).strip()
+        return (mark.split() or [""])[0].lower(), mark
+    except (OSError, ValueError):
+        return "", ""
+
+
+def download(progress=None, stopped=None, which=None):
     """Fetch the model into models\\translator. progress(done, total) in bytes;
     stopped() -> True ends it, and the next call goes on where it was."""
     import hashlib
     import mt_home
+    m = MODELS[chosen(which)]
+    size, url = m["size"], "https://huggingface.co/%s/resolve/main/%s" % (m["repo"], m["file"])
     folder = os.path.join(ROOT, "models", "translator")
     if not mt_home.can_write(folder):                # installed in Program Files
         folder = os.path.join(mt_home.SHELF, "models", "translator")
         os.makedirs(folder, exist_ok=True)
-    target, part = os.path.join(folder, MODEL_FILE), os.path.join(folder, MODEL_FILE + ".part")
+    target, part = os.path.join(folder, m["file"]), os.path.join(folder, m["file"] + ".part")
     have = os.path.getsize(part) if os.path.isfile(part) else 0
-    if have > MODEL_SIZE:
+    if have > size:
         os.remove(part)
         have = 0
-    if have < MODEL_SIZE:
+    if have < size:
         head = {"Range": "bytes=%d-" % have} if have else {}
         try:
-            with requests.get(MODEL_URL, headers=head, stream=True, timeout=60) as r:
+            with requests.get(url, headers=head, stream=True, timeout=60) as r:
                 if r.status_code not in (200, 206):
                     raise BuiltinError("The download page answered with error %d." % r.status_code)
                 if have and r.status_code == 200:         # it cannot continue: from the start
@@ -96,7 +168,7 @@ def download(progress=None, stopped=None):
                         f.write(block)
                         have += len(block)
                         if progress:
-                            progress(have, MODEL_SIZE)
+                            progress(have, size)
                         if stopped and stopped():
                             return False
         except requests.RequestException as e:
@@ -108,18 +180,18 @@ def download(progress=None, stopped=None):
     with open(part, "rb") as f:
         for block in iter(lambda: f.read(8 << 20), b""):
             h.update(block)
-    if h.hexdigest() != MODEL_SHA256:
+    if h.hexdigest() != m["sha256"]:
         os.remove(part)
         raise BuiltinError("The downloaded file is damaged and was removed. Please try again.")
     os.replace(part, target)
     return True
 
 
-def missing():
+def missing(which=None):
     """What is not there yet: 'model', 'program' or ''."""
     if not os.path.isfile(server_path()):
         return "program"
-    return "" if find_model() else "model"
+    return "" if find_model(which) else "model"
 
 
 # The server ---------------------------------------------------------------------
@@ -193,7 +265,7 @@ def give_back(process):
 class Server:
     def __init__(self):
         self.process = self._job = self._log = None
-        self.url = ""
+        self.url = self.which = ""
         self._one = threading.RLock()                # it may be started ahead, while the page is still being read
 
     def start(self):
@@ -201,9 +273,11 @@ class Server:
             self._start()
 
     def _start(self):
-        if self.process is not None and self.process.poll() is None:
+        which = chosen()
+        if self.process is not None and self.process.poll() is None and self.which == which:
             return
-        self.stop()
+        self.stop()                                  # the other one goes first: never two in the memory
+        self.which, name, path = which, MODELS[which]["name"], find_model(which)
         gone = missing()
         if gone:
             raise BuiltinError("The built-in translator's %s is missing. Choose the translator again "
@@ -216,9 +290,9 @@ class Server:
         cpu = os.environ.get("MT_GPU_BACKEND", "").lower() == "cpu"
         self._log = tempfile.TemporaryFile()
         began = time.time()
-        logger.info("Built-in translator is loading")
+        logger.info("Built-in translator is loading: %s", name)
         self.process = subprocess.Popen(
-            [server_path(), "-m", find_model(), "-ngl", "0" if cpu else "99", "-c", "6144",
+            [server_path(), "-m", path, "-ngl", "0" if cpu else "99", "-c", "6144",
              "-np", "1", "--host", "127.0.0.1", "--port", str(port), "--jinja", "--reasoning-budget", "0", "--no-webui",
              "--cache-ram", "0"],              # else it keeps up to 8 GB of old questions
             stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log, env=_one_card(),
@@ -229,7 +303,11 @@ class Server:
                 break
             try:
                 if requests.get(self.url + "/health", timeout=2).status_code == 200:
-                    logger.info("Built-in translator ready (%.0f s)", time.time() - began)
+                    has = self._has()
+                    if has != MODELS[which]["file"]:         # asked of the program itself, not taken for granted
+                        self.stop()
+                        raise BuiltinError("The built-in translator loaded %s instead of %s." % (has or "nothing known", name))
+                    logger.info("Built-in translator ready: %s (%.0f s)", name, time.time() - began)
                     give_back(self.process)
                     return
             except requests.RequestException:
@@ -239,6 +317,10 @@ class Server:
         self.stop()
         raise BuiltinError("The built-in translator could not start - the graphics card may be "
                            "full. Close other AI programs and try again. [%s]" % why)
+
+    def _has(self):
+        """The file the program says it has loaded."""
+        return os.path.basename(str(requests.get(self.url + "/props", timeout=5).json().get("model_path") or ""))
 
     def _last_lines(self):
         try:

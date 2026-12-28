@@ -4,8 +4,8 @@ setlocal
 title InkChange - Build Portable Version
 rem ===============================================================
 rem  A copy to give to someone else: no settings, no keys, no pages.
-rem  Left out: the 5.4 GB built-in translator (Gemma 4), which the app
-rem  downloads by itself when it is first used. All other models are in it.
+rem  Left out: the built-in translators (Gemma 4, Qwen3.5). The app asks at
+rem  its first start which one to download. All other models are in it.
 rem  They unzip it and double-click "InkChange.bat".
 rem ===============================================================
 for %%I in ("%~dp0..") do set "BASE=%%~fI"

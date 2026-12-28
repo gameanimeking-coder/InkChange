@@ -31,7 +31,7 @@ class V:                        # stand-in for a Tk variable
 
 def app(**over):
     a = G.App.__new__(G.App)
-    vals = dict(fontmin_var=V(16),
+    vals = dict(fontmin_var=V(16), translator_var=V(list(G.TRANSLATORS)[0]),
                 maskdil_var=V(30), ts_scale=V(0.748),
                 upper_var=V(True), sizepref_var=V("Compact  (more breathing room)"),
                 renderer_var=V("Our typesetter  (NEW - measured fit)"),
@@ -58,6 +58,8 @@ check("lossless output ON by default", env.get("MT_LOSSLESS_WEBP") == "1")
 check("keep-original filter switched on", env.get("MT_KEEP_ORIGINAL") == "1")
 check("lossless output OFF -> not set",
       "MT_LOSSLESS_WEBP" not in app(lossless_var=V(False))._build_env("builtin"))
+check("the built-in model chosen in the window is the one the engine is told, and every choice has a model",
+      [app(translator_var=V(t))._build_env("builtin")["MT_BUILTIN_MODEL"] for t in G.TRANSLATORS] == ["gemma", "qwen"] and set(G.BUILTIN_MODELS) == set(G.TRANSLATORS))
 import tempfile
 G.TIMINGS_PATH = os.path.join(tempfile.mkdtemp(), "_timings.log")
 for k in range(405):

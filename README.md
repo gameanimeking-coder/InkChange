@@ -19,7 +19,7 @@ Ink, because most manga is drawn with it. Change, because the words are changed 
 | **InkChange.Portable.zip** (1.4 GB) | Unpack it anywhere and open `InkChange.bat`. Nothing is installed. |
 
 - Windows may say "Windows protected your PC", because the app is not signed (a signature costs money every year). Click **More info**, then **Run anyway**. The SHA-256 of both files stands beside the download.
-- The built-in translator is one more download of 5.4 GB, once. After that no internet is needed.
+- The built-in translator is one more download, once. You choose which: Gemma 4 E4B (5.4 GB) or Qwen3.5 4B (3.5 GB). The setup asks, the zip version asks at its first start; the other one can be added later under Options, Translator, and you switch between them there. After that no internet is needed.
 - It needs Windows 10 or 11 and a graphics card with Vulkan: AMD, NVIDIA or Intel. It has been tried on one PC so far, with a Radeon RX 6800 XT. If it does not run on yours, please [open an issue](https://github.com/gameanimeking-coder/InkChange/issues).
 - **Memory:** at the first start the app looks at your PC and suggests how much it may use; you can change both under Options, Speed. The smallest setting is 2 GB of graphics memory and 2 GB of RAM: one part at a time is loaded. We measured each part on a PC with 32 GB; on one that really has so little it has not been tried, and with an old hard disk it will be slow.
 - **Updates take seconds.** The app tells you when there is a new version and fetches only the files that changed.

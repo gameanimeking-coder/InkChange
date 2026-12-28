@@ -382,11 +382,11 @@ def main():
     for var, v in ((app.ts_scale, 1.3), (app.fontmin_var, 20), (app.upper_var, False), (app.maskdil_var, 14), (app.lossless_var, False), (app.autowm_var, False), (app.wmtext_var, "Some-Raw.Se"),
                    (app.steady_var, False), (app.sizepref_var, list(G.TEXT_SIZE_PREF)[2]), (app.sens_var, "Normal"), (app.pad_var, list(G.BOX_PADDING)[0]),
                    (app.inpsize_var, "Balanced (1024)"), (app.lang_var, "French"), (app.gpu_var, False), (app.upscale_var, "Always 2x"),
-                   (app.font_var, "Comic Shanns 2"), (app.wm_fill_var, "White"), (app.tray_var, True), (app.panel_vars["Details"], True), (app.update_var, False), (app.card_var, app.CARDS[1])):
+                   (app.font_var, "Comic Shanns 2"), (app.wm_fill_var, "White"), (app.tray_var, True), (app.panel_vars["Details"], True), (app.update_var, False), (app.card_var, app.CARDS[1]), (app.own_ai_var, True)):
         var.set(v)
     now = app._current_settings()
     same = [k for k in now if now[k] == before[k] and k not in ("theme", "theme_like_windows", "ui_scale", "dpi_scale", "translator", "output", "providers",
-                                                              "pace", "upscale_auto_default", "erase_margin_default", "tray_told", "show_log", "output_out_of_cloud")]
+                                                              "pace", "upscale_auto_default", "erase_margin_default", "tray_told", "show_log", "output_out_of_cloud", "setup_choice", "model_offered")]
     check("each change is saved", not same, same)
     app.add([red])
     job = app._job(app.items, out, False)
@@ -606,6 +606,94 @@ def main():
     check("a new model or package: the download page", "Open the Download Page" in texts(app.option_room))
     for n, f in kept.items():
         setattr(U, n, f)
+
+    print("\nthe two built-in translators")
+    from mtengine import builtin as B
+    kept = {n: getattr(B, n) for n in ("here", "from_setup", "download")}
+    gemma, qwen = list(G.TRANSLATORS)[:2]
+    switches = lambda: {x.text.split(",")[0].split()[0]: x for x in every(L.Switch, app.option_room) if x.text.endswith("GB")}      # noqa: E731
+    are = lambda: {k: x.var.get() for k, x in switches().items()}                                                        # noqa: E731
+    B.here, B.from_setup = lambda: ["qwen"], lambda: ("qwen", "qwen 2026")
+    app = fresh()
+    check("the one ticked in the setup is used", app.translator_var.get() == qwen and app._build_env("builtin")["MT_BUILTIN_MODEL"] == "qwen")
+    B.here = lambda: ["gemma", "qwen"]
+    app = fresh(translator=gemma, setup_choice="qwen 2026")
+    check("switched since then: that stays", app.translator_var.get() == gemma)
+    app = fresh(translator=gemma, setup_choice="gemma 2025")
+    check("a new setup that fetched the other one: that one", app.translator_var.get() == qwen)
+    B.here, B.from_setup = lambda: ["gemma"], lambda: ("", "")
+    app = fresh(translator=qwen)
+    check("the chosen one is gone, the other is there: the other", app.translator_var.get() == gemma)
+    app.show_option("Translator")
+    check("the options: one is here, the other can be fetched", len(switches()) == 1 and texts(app.option_room).count("Download\u2026") == 1, texts(app.option_room))
+    B.here = lambda: ["gemma", "qwen"]
+    app.show_option("Translator")
+    check("both here: nothing to fetch", "Download\u2026" not in texts(app.option_room))
+    B.here, here = lambda: list(here), []
+    app = fresh()
+    app._offer_model()
+    ui = app._dl_ui
+    check("the zip's first start, none here: it asks which", len(ui["radios"]) == 2 and ui["pick"].get() == "gemma")
+    fetched = []
+    B.download = lambda step, stopped, which: (fetched.append(which), here.append(which), step(1, 1))[0] is None
+    told, box = [], G.messagebox.showinfo
+    G.messagebox.showinfo = lambda *a, **k: told.append(a)
+    ui["pick"].set("qwen")
+    ui["go"].invoke()
+    pump(lambda: told, 4)
+    G.messagebox.showinfo = box
+    check("that one is fetched and used", fetched == ["qwen"] and app.translator_var.get() == qwen and "Ready" in str(told), (fetched, told))
+    app._dl_ui, here[:] = None, []
+    app._offer_model()
+    check("asked once, not at every start", app._dl_ui is None and G.load_settings().get("model_offered"))
+    # load and delete in the options
+    kept.update({n: getattr(B, n) for n in ("own_files", "delete")})
+    here[:], gone = ["gemma", "qwen"], []
+    B.own_files, B.from_setup, B.delete = lambda k: [k] if k in here else [], lambda: ("", ""), lambda k: (gone.append(k), here.remove(k))[2:]
+    app = fresh()
+    app.show_option("Translator")
+    check("a switch and Delete beside each, one is on", are() == {"Gemma": True, "Qwen3.5": False} and texts(app.option_room).count("Delete\u2026") == 2, are())
+    switches()["Qwen3.5"].invoke()
+    pump(most=0.1)
+    check("one on, the other off; the main window, the file and the engine know it", are() == {"Gemma": False, "Qwen3.5": True} and app.translator_var.get() == qwen
+          and G.load_settings()["translator"] == qwen and app._build_env("builtin")["MT_BUILTIN_MODEL"] == "qwen", are())
+    switches()["Qwen3.5"].invoke()
+    pump(most=0.1)
+    check("one off, the other on", are() == {"Gemma": True, "Qwen3.5": False} and app.translator_var.get() == gemma, are())
+    app.translator_var.set(qwen)
+    pump(most=0.1)
+    check("chosen in the main window: the switches follow", are() == {"Gemma": False, "Qwen3.5": True}, are())
+    answer["yes"] = False
+    app._delete_model("qwen")
+    check("deleting asks first, and No keeps it", not gone)
+    answer["yes"] = True
+    app._delete_model("qwen")
+    check("deleted: the other one is used", gone == ["qwen"] and app.translator_var.get() == gemma)
+    box, told = G.messagebox.showinfo, []
+    G.messagebox.showinfo = lambda *a, **k: told.append(a[1])
+    app.show_option("Translator")
+    switches()["Gemma"].invoke()
+    pump(most=0.1)
+    check("the only one can be switched off, then there is none", are() == {"Gemma": False} and app._tkey() == "off" and app._translator_name(app.translator_var.get()) == "No Translator", are())
+    check("nothing starts without one, and it is said", app._needs_key_missing(app._tkey()) and "No translator" in told[-1], told)
+    app = fresh(**G.load_settings())
+    check("it is still off after a new start", app._tkey() == "off")
+    app.show_option("Translator")
+    switches()["Gemma"].invoke()
+    pump(most=0.1)
+    check("on again", are() == {"Gemma": True} and app.translator_var.get() == gemma and G.NO_TRANSLATOR not in app._translator_choices(), are())
+    app._delete_model("gemma")
+    check("the last one stays, and it is said why", gone == ["qwen"] and "only translator" in told[-1], told)
+    app.own_ai_var.set(True)
+    app._delete_model("gemma")
+    check("own AI switched on but none set up: it still stays", gone == ["qwen"] and "Set up your own AI" in told[-1], told)
+    app.settings["providers"] = [{"name": "Mine", "kind": "custom_openai", "url": "http://127.0.0.1:1/v1", "model": "m"}]
+    app._delete_model("gemma")
+    check("own AI set up: the last one can go, and that AI is used", gone == ["qwen", "gemma"] and app.translator_var.get() == app.PROVIDER_PREFIX + "Mine", app.translator_var.get())
+    check("the switch is kept", app._current_settings()["own_ai"] is True)
+    G.messagebox.showinfo = box
+    for n, f in kept.items():
+        setattr(B, n, f)
 
     print("\nclosing")
     app = fresh(close_to_tray=True)
