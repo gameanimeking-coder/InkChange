@@ -274,7 +274,20 @@ BOTH = 3.2                                           # both looks together, for 
 NOTHING, PLAIN = 0.5, 3.0                            # Page.letters over the ink of a line: below no text, above plainly one
 
 
-def sort(judge, rgb, lines, sure=lambda q: False, log=lambda s: None, page=None):
+def _alone(judge, cut, lines):
+    """Letters on a net, on dots or on rays look like drawing, and all of QIC says so too. Cut out, alone on white, they do not;
+    the streets of a map or a net the cutter fell for still do (cutter.py). -> for each line: is it writing?
+    13 columns from 0.4 up, 34 places of drawing on ten real pages up to -1.2 (2026-12-29)"""
+    from PIL import Image
+    white = np.repeat((255 - 255 * np.clip((cut - 0.3) / 0.4, 0, 1)).astype(np.uint8)[..., None], 3, 2)
+    yes = judged("quick", Page(white).rows([q.box for q in lines])) > 0
+    some = np.flatnonzero(yes)
+    if len(some):
+        yes[some] = judged("letters", judge.ask(LETTERS, Image.fromarray(white), [lines[i].box for i in some])) > UNSURE
+    return yes
+
+
+def sort(judge, rgb, lines, sure=lambda q: False, log=lambda s: None, page=None, cut=None):
     """-> the lines (texts.Line) that show letters. Outside bubbles with q["over"]: the set of "person", "scenery" """
     from PIL import Image
     if not lines:
@@ -299,6 +312,13 @@ def sort(judge, rgb, lines, sure=lambda q: False, log=lambda s: None, page=None)
         # a scrap at the edge of a bubble or a frame: neither look makes much of it, nor does its shape
         shape = np.array([q.get("score", 9) for q in ask])
         v[(v > 0) & ((shape < 1) & (seen + v < BOTH) | (shape < 3) & (seen + v < BOTH - 0.7))] = -9.0
+        if cut is not None:
+            far = lambda q: max(q.box[2] - q.box[0], q.box[3] - q.box[1]) >= 2.5 * q.em
+            back = [i for i in range(len(ask)) if v[i] <= 0 and ask[i].get("cut", 0) > 0.6 and far(ask[i])]
+            if back:
+                for i, x in zip(back, _alone(judge, cut, [ask[i] for i in back])):
+                    if x:
+                        v[i] = 1.0
         for q, x in zip(ask, v):
             q["letters"] = float(x)
             if x <= 0:

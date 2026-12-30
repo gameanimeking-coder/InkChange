@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 PUBLIC = os.path.join(ROOT, ".public")
 VERSION = os.path.join(ROOT, "app", "version.json")
-HOME = ("CLAUDE.md", "docs/changes/", "docs/ENGINE REPORT", "docs/MODERNIZATION", "docs/ROADMAP", "Tools/dev/lines_ab/", "app/parity/", "Tools/publish/private.txt")
+HOME = ("CLAUDE.md", "CARRY ON HERE.txt", "docs/changes/", "docs/ENGINE REPORT", "docs/MODERNIZATION", "docs/ROADMAP", "Tools/dev/lines_ab/", "app/parity/", "Tools/publish/private.txt")
 ACCOUNT = b"gameanimeking-coder"
 KEYS = r"sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY"
 USERS = r"[A-Za-z]:[\\/]+Users[\\/]+(?!Jose|you\b|name\b|runneradmin)[A-Za-z0-9_.-]+|[A-Za-z0-9_.+-]+@(gmail|outlook|hotmail|yahoo|proton)[a-z.]+"
@@ -74,13 +74,13 @@ def manifest(notes=""):
 GONE = {}
 # Models only this PC has so far: no reason for anybody to download anything. Take a line out when the file goes out
 # (then --full), and name it in THIRD-PARTY.md.
-NOT_YET = set()                                     # e.g. {"models/inpainting/lama-ink.onnx"}
+NOT_YET = {"models/letters/letters.onnx"}                                     # e.g. {"models/inpainting/lama-ink.onnx"}
 
 
 def base_now():
     """Models, Python and packages, as one sum: when it changes a quick update is not enough."""
     h = hashlib.sha256()
-    for top in ("models/inpainting", "models/ocr", "models/judge", "app/models", "runtime/llama"):
+    for top in ("models/inpainting", "models/ocr", "models/judge", "models/letters", "app/models", "runtime/llama"):
         there = {}
         for r, d, fs in os.walk(os.path.join(ROOT, top)):
             for f in fs:
@@ -143,6 +143,8 @@ def main():
         a.add_argument(o, action="store_true")
     a.add_argument("--number", default="")
     a = a.parse_args()
+    if a.full:
+        NOT_YET.clear()                              # a full version brings every model: the base must count on, or users of the last one never get them
     if a.manifest:
         json.dump(manifest(), open(os.path.join(ROOT, "app", "manifest.json"), "w"))
         print(json.load(open(VERSION, encoding="utf-8"))["version"])

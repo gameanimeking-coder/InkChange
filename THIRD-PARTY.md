@@ -10,6 +10,7 @@ Our own work, under the GNU AGPL 3.0 (`LICENSE`), the font under the SIL Open Fo
 |---|---|---|
 | **InkChange Engine** | reads the whole book first, remembers its names, then translates page by page | `app/mtengine` |
 | **InkChange Lines** | finds panels, bubbles and text with straight lines; panels and bubbles without a trained model, the text together with QIC | `app/mtengine/lines.py`, `see.py`, `piles.py`, `frames.py`, `ours.py`, `rooms.py`, `texts.py`, `finder.py` |
+| **InkChange Cutter** | says for every point of a page whether it is part of a letter; a small model of our own, trained from nothing on 2026-12-29 on pages made by our own code (no page of any book) | `app/mtengine/cutter.py`, `models/letters/letters.onnx`, training in `app/parity/letters` |
 | **InkChange Eraser** | fills paper and soft shading where the Japanese was | `app/mtengine/fill.py` |
 | **InkChange Lettering** | fits the new words into the bubbles | `app/mt_typeset.py`, `mt_place.py` |
 | **InkChange Clean** | finds the names of web sites printed on the pages and takes them out | `app/mtengine/stamps.py` |

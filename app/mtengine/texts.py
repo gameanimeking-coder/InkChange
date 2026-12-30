@@ -583,7 +583,7 @@ LARGEST = 0.25                                     # of the page's height: no le
 
 class _Look:
     """The page in one way of looking (_pages): all its things, and how much of each lies where the eyes see writing"""
-    colour = False
+    colour = cut = False
 
     def __init__(self, page, light, hot):
         self.light, self.high = light, page.shape[0]
@@ -944,7 +944,68 @@ def _cover(a, b):
     return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1])) / max(1, (a[2] - a[0]) * (a[3] - a[1]))
 
 
-def _outside(gray, looks, sees, taken, judged):
+def _with_hearts(rgb, cut):
+    """です♥: the cutter knows letters only. A black heart beside letters belongs to their text; without it the column was
+    too short for the one beside it and came as a text of its own (2026-12-29)"""
+    from mt_hearts import is_heart, of_a_letter
+    out = cut.copy()
+    n, lab, st, _ = cv2.connectedComponentsWithStats((cv2.cvtColor(np.ascontiguousarray(rgb[..., :3]), cv2.COLOR_RGB2GRAY) < 110).astype(np.uint8), connectivity=8)
+    for i in range(1, n):
+        x, y, w, h, area = (int(v) for v in st[i])
+        if area < 60 or not 10 <= max(w, h) <= 80:
+            continue
+        g = max(w, h)
+        near = cut[max(0, y - g):y + h + g, max(0, x - g):x + w + g]
+        if near.sum() < 0.4 * area:                  # thin handwriting beside a full heart
+            continue
+        heart = lab[y:y + h, x:x + w] == i
+        if cut[y:y + h, x:x + w][heart].mean() < 0.5 and is_heart(heart) and not of_a_letter(i, st):
+            out[y:y + h, x:x + w] |= heart
+    return out
+
+
+def _to_letters(q, cut, mask, owner, eyes):
+    """A line's box drawn in to its letters: beams or hair that hung on 古い約束が眠っている made it twice as long. Then
+    its letters seemed large, the column beside it did not fit to it, and one speech came as two (2026-12-29)"""
+    if q.where != "free" or q.aid or q.get("corners"):
+        return
+    a, b, c, d = q.box
+    own = cut[b:d, a:c].astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(own, np.ones((3, 3), np.uint8)), connectivity=8)
+    if n < 2:
+        return
+    ink = np.bincount(lab[own > 0], minlength=n)
+    keep = [k for k in range(1, n) if ink[k] >= max(6, 0.02 * ink.sum())]      # not a speck far off
+    if not keep:
+        return
+    x1, y1 = min(st[k][0] for k in keep), min(st[k][1] for k in keep)
+    x2, y2 = max(st[k][0] + st[k][2] for k in keep), max(st[k][1] + st[k][3] for k in keep)
+    old, new = (c - a) * (d - b), (x2 - x1) * (y2 - y1)
+    if new > 0.8 * old or max(x2 - x1, y2 - y1) < 1.5 * min(x2 - x1, y2 - y1):
+        return
+    if min(x2 - x1, y2 - y1) < 8:
+        return
+    out = mask[b:d, a:c] & (owner[b:d, a:c] == q.group)
+    out[y1:y2, x1:x2] = False
+    # The cutter does not know every letter, those of a title least. What goes must look like drawing to the eyes too: beams,
+    # nets and hair 0.3 to 3.6, the letters beside them 3.1 to 6; what was wrongly cut off 開拓ライフ or トカゲを 4.7 to 6.5
+    if out.any() and float(eyes[b:d, a:c][out].mean()) > min(4.0, float(eyes[b:d, a:c][own > 0].mean()) - 1.0):
+        return
+    if min(x2 - x1, y2 - y1) < 0.8 * min(c - a, d - b):
+        q["em"] = q["size"] = float(min(x2 - x1, y2 - y1))
+    q["box"] = int(a + x1), int(b + y1), int(a + x2), int(b + y2)
+    mask[b:d, a:c] &= ~out                           # what hung on it is drawing: it is not erased either
+
+
+def _on_top(q, clean, ink, letters, x, y):
+    """Is this line only what was left of the drawing round a text that is cut out already?"""
+    a, b, c, d = q.box
+    at = np.s_[max(0, b - y):d - y, max(0, a - x):c - x]
+    own = ink[at]
+    return clean[at].size > 0 and clean[at].mean() > 0.25 and (own & letters[at]).sum() < 0.2 * max(1, own.sum())
+
+
+def _outside(gray, looks, sees, taken, judged, cut=None):
     """Spot by spot where the eyes see writing: every way of looking, the best one counts.
     -> [(x, y, ink cut out, its lines, white on black?)]"""
     free = cv2.dilate(taken, np.ones((7, 7), np.uint8)) == 0
@@ -961,6 +1022,10 @@ def _outside(gray, looks, sees, taken, judged):
     looks = [_Look(p, light, near > 0) for p, light in looks]
     for look in looks[5:]:
         look.colour = True                           # set apart by its colour already: no need to see all of it as writing
+    if cut is not None:                              # the letters alone, point by point (cutter.py): nothing left to sort
+        looks.append(_Look(np.where(cut, 0, 255).astype(np.uint8), False, near > 0))
+        looks[-1].cut = True
+        letters = cv2.dilate(cut.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     out = []
     for k in range(1, n):
         x, y, bw, bh, area = (int(v) for v in st[k])
@@ -971,13 +1036,17 @@ def _outside(gray, looks, sees, taken, judged):
         spot = lab[y1:y2, x1:x2] == k
         warm = np.maximum(0, sees[y1:y2, x1:x2]) * spot
         all_, left, sorted_ = float(warm.sum()), spot.copy(), []
+        clean = np.zeros(spot.shape, bool)           # where a text is cut out already, whole and with nothing else on it
         for _again in range(4):                      # what is sorted goes off, the rest is looked at again
             tried = []
             for look in looks:
                 own, parts = _things_at(look, left, (x1, y1, x2, y2))
-                if not look.colour:
+                if look.cut:
+                    pass
+                elif not look.colour:
                     parts = _warm(sees[y1:y2, x1:x2], own, parts)
-                parts = _same_ground(gray[y1:y2, x1:x2], own, _of_one_hand(own, _no_ground(sees[y1:y2, x1:x2], own, parts), light=look.light))
+                if not look.cut:
+                    parts = _same_ground(gray[y1:y2, x1:x2], own, _of_one_hand(own, _no_ground(sees[y1:y2, x1:x2], own, parts), light=look.light))
                 if not parts:
                     continue
                 ink = np.isin(own, list(parts))
@@ -996,6 +1065,8 @@ def _outside(gray, looks, sees, taken, judged):
                 cover = float(warm[(covers > 0) & left].sum() / max(1e-6, warm[left].sum()))
                 # the letters themselves lie where the eyes see the most; the ground round them, less
                 good = float(np.clip([q["score"] for q in main], -8, 8) @ size / size.sum()) + 10 * cover + 5 * float(sees[y1:y2, x1:x2][ink].mean() if ink.any() else -9)
+                if cut is not None and (cut[y1:y2, x1:x2] & left).any():     # what it holds besides letters is drawing: a large dirty piece covers much
+                    good -= 10 * float((ink & ~letters[y1:y2, x1:x2]).sum() / max(1, ink.sum()))
                 tried.append((good, ink, new, look.light, covers, cover))
             # a gap inside a letter lies where they see the most of all, and explains next to nothing (b 106)
             most = max((t[5] for t in tried), default=0)
@@ -1005,6 +1076,16 @@ def _outside(gray, looks, sees, taken, judged):
             best = _place_by_place(best, [t for t in tried if t[5] >= 0.2 * most], warm * left, sees[y1:y2, x1:x2], x1, y1)
             best = _inside_the_rim(best, tried, x1, y1)
             judged([q for q in best[2] if q.get("score") is None], best[1], x1, y1)
+            if cut is not None:
+                own = letters[y1:y2, x1:x2]
+                over = [q for q in best[2] if _on_top(q, clean, best[1], own, x1, y1)]
+                if over:                             # a pile of books behind 魔法研究が好きだ was read as 好きだ once more
+                    for q in over:
+                        a, b, c, d = q.box
+                        best[1][max(0, b - y1):d - y1, max(0, a - x1):c - x1] = False
+                    best = (*best[:2], [q for q in best[2] if not any(q is o for o in over)], *best[3:])
+                if best[1].any() and (best[1] & own).sum() > 0.8 * best[1].sum():
+                    clean |= best[4] > 0
             out.append((x1, y1, *best[1:4]))
             sorted_ += [q for q in best[2] if not q.aid]
             left &= cv2.dilate(best[4] | best[1].astype(np.uint8), np.ones((9, 9), np.uint8)) == 0
@@ -1070,6 +1151,12 @@ def find(rgb, found=None, drawn=None, sees=None):
     h, w = gray.shape
     found = mt_bubbles.detect(rgb) if found is None else found
     sees = eye.Page(rgb).letters(rgb.shape) if sees is None else sees() if callable(sees) else sees
+    from . import cutter
+    sheets, cut, eyes = cutter.page(rgb), None, sees
+    if sheets is not None:
+        cut = _with_hearts(rgb, sheets[0] > 0.5)
+        sure = cv2.GaussianBlur(cut.astype(np.float32), (0, 0), 4) > 0.12
+        sees = np.where(sure, np.maximum(sees, CLEAR + 1.5), sees).astype(np.float32)
     mask = np.zeros((h, w), bool)
     owner = np.zeros((h, w), np.int32)               # which group a point of a letter belongs to
     taken = np.zeros((h, w), np.uint8)              # what is sorted already
@@ -1117,7 +1204,7 @@ def find(rgb, found=None, drawn=None, sees=None):
         mask_[y:y + ink.shape[0], x:x + ink.shape[1]] = ink
         return judged(new, None)
     mask_, sections = None, None
-    for x1, y1, ink, new, light in _outside(gray, looks, sees, taken, weighed):
+    for x1, y1, ink, new, light in _outside(gray, looks, sees, taken, weighed, cut):
         if not ink.any() or not new:                 # all of it was given back in the end
             continue
         group += 1
@@ -1157,11 +1244,15 @@ def find(rgb, found=None, drawn=None, sees=None):
         for q in lines:
             if q.aid and q.em >= 0.8 * float(np.median(usual)):
                 q["aid"] = False
+    if cut is not None:
+        for q in lines:
+            _to_letters(q, cut, mask, owner, eyes)
     for q in lines:                                  # what the eyes make of each: the mean over its ink
         a, b, c, d = q.box
         ink = mask[b:d, a:c] & (owner[b:d, a:c] == q.group)
         q["seen"] = float(sees[b:d, a:c][ink].mean()) if ink.any() else -9.0
-    return dict(lines=_once(lines), mask=mask.astype(np.uint8) * 255, owner=owner, drawn=gray, sees=sees, bubbles=(found or {}).get("bubbles", ()))
+        q["cut"] = float(sheets[0][b:d, a:c][ink].mean()) if sheets is not None and ink.any() else 0.0      # and what the cutter does
+    return dict(lines=_once(lines), mask=mask.astype(np.uint8) * 255, owner=owner, drawn=gray, sees=sees, cut=None if sheets is None else sheets[0], bubbles=(found or {}).get("bubbles", ()))
 
 
 def again(got, kept):

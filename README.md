@@ -53,6 +53,7 @@ About 42,000 lines of Python, tests included. No PyTorch, no CUDA, no ROCm: all 
 | **InkChange Engine** | Runs the book from the first look to the finished page. Its memory of the book never reaches the next one. |
 | **InkChange Lines** | Finds the panels, the speech bubbles and the text with straight lines. Panels and bubbles are plain code without a trained model; for the text it asks QIC. |
 | **QIC** ("Qwen Ink Change") | Our judge. It sees where writing stands on a page and tells letters from drawing. Built on [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B), whose weights are unchanged: we cut its word list to what our questions need and trained small judges of our own on top. |
+| **InkChange Cutter** | Tells for every point of a page whether it belongs to a letter. That finds text on nets, dots and speed lines, where letters and drawing run together. A small model of our own, trained from nothing on pages made by our own code. |
 | **InkChange Eraser** | Fills paper and soft shading where the Japanese stood, with the same straight lines. Artwork behind the text is still redrawn by LaMa. |
 | **InkChange Lettering** | Fits the words into the real outline of a bubble, not into a box: splits, stacked letters, hearts, two texts in one bubble. |
 | **InkChange Clean** | Lays all pages of a book over each other. What is there every time is the website's stamp, to the pixel. |
@@ -73,7 +74,7 @@ The idea came from watching how a page is built, not from a paper. Lines like th
 
 ## What still goes wrong
 
-This is version 2.1, made by one person with AI coding assistants, and tried on one PC. Expect faults. These are the ones we know:
+This is version 2.2, made by one person with AI coding assistants, and tried on one PC. Expect faults. These are the ones we know:
 
 - **Crowded pages.** In books full of tiny bubbles about **one text in four** still has some flaw by our strict check: letters too small, too close to a line, or over the drawing. In a book with normal bubbles it is about one in twelve.
 - **Invented sentences.** The reading AI can not say "there is nothing here". Shown a blank sheet, it answers with a sentence and is 83% sure of it. Up to version 1.0.2 a dotted wall could be taken for a bubble, and then a sentence stood where the artist wrote none:
@@ -88,12 +89,12 @@ This is version 2.1, made by one person with AI coding assistants, and tried on 
 - **Repairs you can see.** Strong dotted grey under a text can come out too dark or a little soft.
 - **Sounds** drawn into the artwork stay Japanese. That is on purpose, but it means a page is not fully translated.
 - **The translation itself.** The built-in AI is small. It gets jokes, and who is speaking, wrong. Do not take it for a professional translation. A big AI of your choice does better, but costs money and sends the text to its maker.
-- **Magazine pages.** Advertisements, contents and prize pages with print in all directions come out badly. Running titles are translated although they should stay, and letters with a dark glow leave a grey trace.
+- **Magazine pages.** Advertisements, contents and prize pages with print in all directions come out badly. Letters with a glow on top of busy artwork can leave a trace.
 - **Panels.** On pages without clear frames the reading order can be wrong.
 - **NVIDIA and Intel cards:** the app is made for them, but it has **never run on a real one**. We only made our AMD card act weaker: no half precision, like the GTX 10 series, and memory blocks of 1 GB, like Intel chips. That worked. If you have such a card, please [tell us](https://github.com/gameanimeking-coder/InkChange/issues) how it goes, also when it works. Options, About, **Copy the Details** gives you what to paste.
 - **Not tried:** Windows 10, and every manga that is not one of our four test books or the magazine below.
 
-- **Text outside the bubbles.** Since 2.0 our own code finds the text. In bubbles it is about as good as the model before; outside them it misses some, mostly ornate lettering and words drawn large into the picture (numbers below). What is missed stays Japanese.
+- **Text outside the bubbles.** Since 2.0 our own code finds the text. In bubbles it is about as good as the model before; outside them it misses some, mostly ornate lettering, words drawn large into the picture, slanting columns and tiny print on dots (numbers below). What is missed stays Japanese.
 
 **The plan:** replace the borrowed parts with our own code, one after the other. Panels, speech bubbles, the text finder and a part of the eraser are done. The reader and the painter for artwork started from other people's models, and we trained them further. The translator is still as others made it. Next, in 2.5, it is to be told much more about the page: so far it sees one page's lines without knowing who speaks. Most of the small lettering is a fault in our own code, and ours to fix. This is a plan, not a promise.
 
@@ -144,6 +145,7 @@ Version 1.0 took 13.5 and 23.6 seconds a page, but over whole books, so the two 
 | Whole book of 188 pages drawn again from nothing but the lines | 181 pages at least 99.5% the same |
 | Website stamps in that book | both stamps found on all pages; no false alarm in the three books without stamps. It is the only book with stamps we have tried |
 | Speech bubbles, our code against the trained model it replaced. 14 pages kept sealed until it was finished, 84 bubbles, sorted by eye | our code finds 82 and calls 7 other places a bubble; the trained model found 80, with 6 wrong. Not quite a fair race: the list was made from closed rooms our own lines had found, so bubbles without a closed outline are missing from it. Very small bubbles, 30 to 50 pixels wide, are where our code still misses some that the old models found |
+| New in 2.2: whole texts read right with the letter cutter and without it. 40 hard pages drawn by our own code, 451 texts, none of the pages used for training | 403 with it, 376 without. Outside the bubbles 270 and 243 of 318; in bubbles all 133 both times. Repairs after that brought more on the pages tried, but not all 40 were run again. On 48 pages of two real books the gain was small: 34 pages kept exactly the same texts |
 | Text lines found by our finder. 24 pages of four books, six each, drawn by lot and kept sealed until it was finished | in bubbles 297 of 303 lines, outside them 74 of 85. Counted against what the finder we replaced had found and the reader could read, so a line that one missed is not in the list |
 | Letters erased from clean artwork, 146 places, compared with the real artwork | on plain paper our eraser is off by 0.3 grey steps, LaMa by 1.5; on soft shading 1.0 against 1.8. On dots, lines and dense drawing LaMa does the work: 14.8, 4.2 and 19.5 |
 | Meaning of the built-in AI, 151 lines | about 96% right, judged by another AI, not by a translator |

@@ -21,7 +21,7 @@ import mt_bubbles
 import mt_colours
 import mt_moans
 
-from . import sounds
+from . import notices, sounds
 
 # sounds drawn into the artwork, for the Manual window only: far too eager for
 # speech (it takes creases for letters), so the reader has to agree
@@ -267,7 +267,7 @@ def without_logos(image, regions, det, log=lambda s: None):
     A title page has no speech bubble with text, and the logo's letters lie side by side,
     huge; a shout that size runs top to bottom."""
     boxes = [_box(r) for r in regions]
-    if any(i is not None and not mt_bubbles.is_sign(i, det) for i in (mt_bubbles.bubble_of(b, det or []) for b in boxes)):
+    if any(i is not None and not mt_bubbles.is_sign(i, det) for i in (mt_bubbles.bubble_of(b, det or []) for r, b in zip(regions, boxes) if not notices.is_label(r.text))):
         return regions
     c = np.asarray(image)[::4, ::4, :3].astype(np.int16)
     cover = float((c.max(axis=2) - c.min(axis=2) > 50).mean()) > 0.25
@@ -280,7 +280,9 @@ def without_logos(image, regions, det, log=lambda s: None):
         # on a cover in colour it may run downwards as well (d 001)
         flat = cover or sum(np.ptp(q[:, 0]) for q in rows) >= sum(np.ptp(q[:, 1]) for q in rows)
         # what stands in a bubble or a frame is no logo, on a cover either
-        if size >= 0.04 * image.shape[0] and flat and mt_bubbles.bubble_of(b, det or []) is None and (cover or is_title(r.text)):
+        # and a long name may run downwards on any title page (…した聖獣使い、竜の背中で開拓ライフ: its verb made it a speech, 2026-12-29)
+        named = len("".join((r.text or "").split())) >= 8 and notices.ends_as_name(r.text)
+        if size >= 0.04 * image.shape[0] and mt_bubbles.bubble_of(b, det or []) is None and (flat and (cover or is_title(r.text)) or named):
             logos.append((b, size))
     if not logos:
         return regions

@@ -1013,6 +1013,109 @@ def test_drawn_on():
     chk("letters alone: nothing changes", mask._without_artwork(im, raw, [r]) is raw)
 
 
+def test_glow_and_chapters():
+    """The cloud round glowing letters is measured, a list of chapters is one entry each (2026-12-29)"""
+    import cv2
+    import numpy as np
+    from types import SimpleNamespace as NS
+    from mtengine import mask, merge
+    own = np.zeros((300, 300), np.uint8)
+    for k in range(4):
+        cv2.putText(own, "E", (130, 80 + 50 * k), cv2.FONT_HERSHEY_SIMPLEX, 1.6, 1, 6)
+    on = own > 0
+    cloud = np.clip(cv2.GaussianBlur(cv2.dilate(own, np.ones((5, 5))).astype(np.float32), (0, 0), 9) * 1.6, 0, 1)
+    dots = np.full((300, 300), 255, np.float32)
+    dots[::6, ::6] = dots[1::6, ::6] = dots[::6, 1::6] = 0
+    reach = lambda page: mask.cloud_reach(np.where(on, 0, page).astype(np.float32), on, on, 44)
+    white = reach(np.full((300, 300), 255, np.float32))
+    glow = reach(255 * (1 - cloud))
+    light = reach(120 + 135 * cloud)
+    rim = reach(np.where(cv2.dilate(own, np.ones((13, 13))) > 0, 255, 120).astype(np.float32))
+    chk("a dark and a light cloud round letters are measured", 14 <= glow <= 40 and 14 <= light <= 40, (glow, light))
+    chk("...paper, dots and a hard white edge have none", white == 0 and reach(dots) == 0 and rim == 0, (white, reach(dots), rim))
+    unit = lambda t, y: NS(text=t, xyxy=(600, y, 850, y + 80))
+    units = [unit("第１話トカゲの恩返し", 100), unit("第２話大陸竜の目覚め", 240), unit("白銀の悪魔", 330), unit("第３話レッツ開拓ライフ", 480)]
+    chk("each chapter of a list is its own text", list(merge._chapters(units, [0, 1, 2, 3])) == [[0], [1, 2], [3]], list(merge._chapters(units, [0, 1, 2, 3])))
+    chk("...one chapter heading stays with its title", list(merge._chapters(units, [0, 2])) == [[0, 2]])
+
+
+def test_cutter():
+    """Our own model that marks the letters point by point (2026-12-29), and what the finder does with its answer"""
+    section("the letter cutter")
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+    from mtengine import cutter, texts
+    old = {k: os.environ.get(k) for k in ("MT_CUTTER", "MT_CUTTER_FILE")}
+    page = Image.new("L", (900, 1300), 255)
+    d = ImageDraw.Draw(page)
+    for k in range(-1300, 900, 34):
+        d.line((k, 0, k + 1300, 1300), fill=0, width=3)
+    ink = Image.new("L", page.size, 0)
+    font = ImageFont.truetype(next(p for p in ("C:/Windows/Fonts/msgothic.ttc", "C:/Windows/Fonts/YuGothB.ttc", "C:/Windows/Fonts/meiryo.ttc") if os.path.isfile(p)), 40)
+    for k, c in enumerate("森の奥で何かが動いた"):
+        ImageDraw.Draw(ink).text((430, 300 + 46 * k), c, font=font, fill=255)
+    on = np.asarray(ink) > 128
+    rgb = np.where(on, 0, np.where(cv2.dilate(on.astype(np.uint8), np.ones((5, 5))) > 0, 255, np.asarray(page)))
+    rgb = np.repeat(rgb.astype(np.uint8)[..., None], 3, 2)
+    try:
+        os.environ["MT_CUTTER_FILE"] = "not there.onnx"
+        chk("without its model the finder works as before", cutter.page(rgb) is None)
+        os.environ.pop("MT_CUTTER_FILE")
+        os.environ["MT_CUTTER"] = "0"
+        chk("...and with it switched off", cutter.page(rgb) is None)
+        os.environ.pop("MT_CUTTER")
+        if cutter.on():
+            cut = cutter.page(rgb)[0] > 0.5
+            got, right = float(cut[on].mean()), float(on[cut].mean()) if cut.any() else 0.0
+            chk("letters over slanting lines are marked, the lines are not", got > 0.85 and right > 0.8, (round(got, 2), round(right, 2)))
+            cutter.let_go()
+            chk("...and the card gets its memory back", cutter._NET is None)
+    finally:
+        for k, v in old.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+    clean = np.zeros((300, 300), bool)
+    clean[50:250, 100:150] = True
+    letters = np.zeros((300, 300), bool)
+    letters[60:240, 110:140] = True
+    books, more = np.zeros((300, 300), bool), np.zeros((300, 300), bool)
+    books[150:280, 80:100] = True
+    more[60:240, 200:230] = True
+    line = lambda *b: texts._Line(b) if hasattr(texts, "_Line") else type("L", (), {"box": b})()
+    chk("drawing left round a text that is cut out is no text", texts._on_top(line(60, 150, 170, 280), clean, books, letters, 0, 0))
+    chk("...a column beside it stays one", not texts._on_top(line(195, 55, 235, 245), clean, more, letters | more, 0, 0))
+    # a line with a beam on it is drawn in to its letters; letters the cutter does not know stay on it
+    def drawn_in(outside):
+        ink, known, group = np.zeros((300, 100), bool), np.zeros((300, 100), bool), np.ones((300, 100), np.int32)
+        for k in range(4):
+            known[20 + 32 * k:46 + 32 * k, 20:46:4] = known[20 + 32 * k:46 + 32 * k:6, 20:46] = True
+        ink |= known
+        ink[160:290, 10:80:7] = True
+        eyes = np.where(np.arange(300)[:, None] < 150, 5.0, outside) * np.ones((300, 100))
+        q = texts.Line(box=(10, 20, 80, 290), size=70.0, em=70.0, upright=True, where="free", sure=False, group=1, aid=False)
+        texts._to_letters(q, known, ink, group, eyes)
+        return q.box[3], q.size, bool(ink[160:].any())
+    chk("a beam on a line is taken off it, and not erased", drawn_in(1.5)[0] < 150 and drawn_in(1.5)[1] < 30 and not drawn_in(1.5)[2], drawn_in(1.5))
+    chk("...what looks like letters stays on it", drawn_in(5.5) == (290, 70.0, True), drawn_in(5.5))
+    # a heart under the letters belongs to them, a dot and a heart far off do not
+    page = np.full((400, 400, 3), 255, np.uint8)
+    known = np.zeros((400, 400), bool)
+    known[60:200:20, 100:130] = True
+    known[60:200, 106:124] = True
+    page[known] = 0
+
+    def heart(x, y, r=9):
+        cv2.circle(page, (x - r + 1, y), r, (0, 0, 0), -1)
+        cv2.circle(page, (x + r - 1, y), r, (0, 0, 0), -1)
+        cv2.fillPoly(page, [np.int32([(x - 2 * r + 2, y + 4), (x + 2 * r - 2, y + 4), (x, y + 2 * r + 4)])], (0, 0, 0))
+    heart(115, 222)
+    heart(320, 320)
+    cv2.circle(page, (160, 120), 9, (0, 0, 0), -1)
+    more = texts._with_hearts(page, known) & ~known
+    chk("a heart under cut letters belongs to them", more[215:240, 100:130].any())
+    chk("...a dot beside them and a heart far off do not", not more[100:140, 145:180].any() and not more[300:350, 290:350].any())
+
+
 def test_exchange():
     """The one part between the software and any AI: every AI is told the same and checked the same."""
     section("the part between the software and any AI")
@@ -1940,7 +2043,8 @@ def main():
               ("drawn sounds", "mtengine.sounds"), ("names of web sites on the pages", "mtengine.stamps"), ("second look at bubbles", "mtengine.reread"),
               ("furigana", "mtengine.ruby"), ("text or pattern", "mtengine.pattern"),
               ("text cut short", "mtengine.tails"), ("the book's memory", "mtengine.memory"),
-              ("reading the whole book first", "mtengine.rounds")]
+              ("reading the whole book first", "mtengine.rounds"),
+              ("what is printed and no story", "mtengine.notices"), ("the letters alone", "mtengine.alone")]
     running = [(n, f, start_suite(f)) for n, f in suites]
     extra = sum(finish_suite(*r) for r in running)
     # it measures how fast the lettering is: beside the others it measured how busy the PC was (2026-12-26)
@@ -1966,6 +2070,8 @@ def main():
     test_windows()
     test_faults()
     test_drawn_on()
+    test_glow_and_chapters()
+    test_cutter()
     test_exchange()
     test_escaped_punctuation()
     test_numbers()

@@ -289,11 +289,16 @@ class Faults:
                     and min(wide[3], _box(q)[3]) > max(wide[1], _box(q)[1]) for q in page.regions)):
                 leave(r, "lone", r.text)
         # straight letters across a tilted button took its frame with them (d 120): these are written aslant (mt_slant)
+        columns = [u for u in page.units if len(getattr(u, "members", None) or ()) > 1
+                   and sum(_size(_box(m)) for m in u.members if _box(m)[3] - _box(m)[1] > 1.5 * (_box(m)[2] - _box(m)[0]))
+                   > 0.8 * sum(_size(_box(m)) for m in u.members)]
         gray = cv2.cvtColor(np.ascontiguousarray(image[..., :3]), cv2.COLOR_RGB2GRAY)
         for r in regions:
             b = _box(r)
             if home[id(r)] is not None and not mt_bubbles.is_sign(home[id(r)], det):       # a speech is never left
                 continue
+            if any(_within(_box(u), b) > 0.8 for u in columns):
+                continue                             # three columns are wider than tall too, and no sideways line
             if b[2] - b[0] > 1.1 * (b[3] - b[1]) > 20 and len(_core(r.text)) <= 24:
                 lean = group.lean(gray, b)
                 if abs(lean) >= 5 and mt_slant.look(image, b, lean) is not None:

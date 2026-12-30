@@ -548,6 +548,7 @@ class Engine:
         self.log.info(f"System RAM: up to {ram} GB - {plan['ram_why']}")
         os.environ["MT_PAINTER_SIZES"] = "4" if gb >= 4 and ram >= 4 else "2"
         os.environ["MT_JUDGE_TWIN"] = "1" if gb >= 4 and ram >= 4 else "0"
+        os.environ["MT_CUTTER_SIDE"] = "768" if gb >= 4 else "512"
         if gb < 6 or ram < 4:
             os.environ["MT_OCR_BATCH"] = str(mt_perf.BASELINE_OCR_BATCH * (2 if gb >= 4 and ram >= 4 else 1))
             short = mt_perf.shortage() if gb < 4 else ""
@@ -721,6 +722,7 @@ class Engine:
         from . import bubbletext, merge
 
         panels = self.panel_finder.find(image, texts=[tuple(int(v) for v in u.xyxy) for u in units])
+        self._panels = panels
         regions, rejected = merge.merge(
             units,
             self.target_lang,
@@ -1023,6 +1025,8 @@ class Engine:
             page.added = [i for i, line in enumerate(page.lines) if id(line) in added]
             page.faint = getattr(self.detector, "faint_lines", None)      # before it is let go
             page.over = list(getattr(self.detector, "over", None) or ())
+            from . import alone
+            page.cut = alone.pack(getattr(self.detector, "cut", None))
             if hasattr(self.detector, "over"):       # our finder has looked for the bubbles already: not again when it is read
                 import mt_bubbles
                 page.bubbles = mt_bubbles.detect(rgb)
@@ -1038,7 +1042,12 @@ class Engine:
         mt_bubbles.recall(rgb, page.bubbles)
         if page.lines or bubbletext.whole_bubbles():
             with self._stage("ocr", "Running ocr"):
+                import copy
+
+                from . import alone
+                as_found = copy.deepcopy(page.lines)
                 units = self.reader.read(rgb, page.lines) or []
+                alone.again(units, as_found, getattr(page, "cut", None), self.reader, self.log.info)
                 for b in getattr(self.reader, "unread", ()):
                     self.log.info("left as drawn (nothing the reader can read) at %d,%d" % b[:2])
                 from . import stamps, written
@@ -1057,7 +1066,9 @@ class Engine:
                 page.units = written.take_out(rgb, page.units, page, None, self.log.info)
                 page.bubbles = mt_bubbles.heard(mt_bubbles.detect(rgb), [tuple(int(v) for v in u.xyxy) for u in page.units]
                                                 + [tuple(int(v) for v in line.xyxy) for line in page.lines])
-                page.bubbles = mt_bubbles.with_signs(page.bubbles, [u._mt_sign for u in page.units if getattr(u, "_mt_sign", None)])
+                page.bubbles = mt_bubbles.with_signs(page.bubbles, [
+                    u._mt_sign for u in page.units if getattr(u, "_mt_sign", None)
+                    and u._mt_sign[0].size < 0.6 * rgb.shape[0] * rgb.shape[1]])      # a page with nothing but its title is no sign (d 186)
                 mt_bubbles.recall(rgb, page.bubbles)
         page.lines, page.added, page.faint = [], [], None
         page.step = "read"
@@ -1067,7 +1078,7 @@ class Engine:
         import mt_bubbles
         import mt_colours
 
-        from . import bubbletext, ruby, tails, written
+        from . import bubbletext, notices, ruby, tails, written
 
         page.regions = []
         if page.units:
@@ -1082,6 +1093,7 @@ class Engine:
                 # after merging: a longer box would be merged with its neighbour
                 found = mt_bubbles.detect(rgb)
                 regions = bubbletext.without_logos(rgb, regions, found, self.log.info)
+                regions = notices.leave(regions, units, self._panels, found, rgb.shape, self.log.info)
                 for r in regions:                    # the eraser is careful there (mask.py)
                     r._mt_person = bubbletext.behind(tuple(int(v) for v in r.xyxy), getattr(page, "over", ()), "person")
                 tails.arrows(rgb.shape, regions, raw_mask, self.log.info)

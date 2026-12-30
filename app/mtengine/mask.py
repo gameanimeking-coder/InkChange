@@ -569,6 +569,9 @@ def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
                 part[(cv2.dilate((grey[1] & near).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
                      & (np.asarray(det["bubbles"][i][0])[:part.shape[0], :part.shape[1]] > 0)] = 255
                 region._mt_grey = grey[0]
+    for region in regions:
+        if not any(region is r for r, _f in framed):
+            _cloud(image, out, letters, region)
     if det:
         _spare_lines(image, out, letters, regions, det)
     for region, (line, x, y) in framed:
@@ -576,6 +579,7 @@ def erase(regions, image, raw_mask, dilation_offset=30, whole=()) -> np.ndarray:
     for region in regions:
         if getattr(region, "_mt_person", False):
             _over_person(out, letters, region, regions, image)
+            _cloud(image, out, letters, region)
     return out
 
 
@@ -969,6 +973,58 @@ def _white_edge(image, letters, most):
         if k and v < 0.72 * top:
             return k + 2 if k + 2 <= most else 0
     return 0
+
+
+def cloud_reach(gray, letters, own, letter):
+    """How far the soft light or shadow round these letters goes, in points; 0 without one. Round glowing letters the page
+    gets steadily darker (or lighter) with every step away and then stays as it is. Paper, dots and drawing are the same
+    near and far, a hard white edge ends at once (outline.py takes that one)."""
+    most = int(min(70, max(24, 1.3 * letter)))
+    away = cv2.distanceTransform((~own).astype(np.uint8), cv2.DIST_L2, 5)
+    other = cv2.dilate((letters & ~own).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    soft = cv2.GaussianBlur(gray, (0, 0), 1.5)          # the dots of a tone count as their grey
+    step = np.minimum(away, most + 1).astype(np.int32)
+    line = []
+    for d in range(4, most + 1):                        # the first points are the soft edge of the letter itself
+        ring = (step == d) & ~other
+        line.append(float(np.median(soft[ring])) if ring.sum() > 40 else np.nan)
+    line = np.array(line)
+    if np.isnan(line).any() or len(line) < 16:
+        return 0
+    line = np.convolve(np.pad(line, 1, mode="edge"), np.ones(3) / 3, mode="valid")
+    more = line - np.median(line[-6:])
+    if abs(more[0]) < 14:
+        return 0
+    more = more * np.sign(more[0])
+    end = int(np.argmax(more < 4))
+    if more[end] >= 4 or end > len(line) - 6 or end < 4:
+        return 0
+    # a hard edge falls within three or four points, a cloud takes its time
+    if int(np.argmax(more < 0.15 * more[0])) - int(np.argmax(more < 0.85 * more[0])) < 6:
+        return 0
+    # steadily down: hardly a step up, and not all of it in one jump
+    down = -np.diff(more[:end + 1])
+    if (down < -max(2.5, 0.05 * more[0])).any() or down.max(initial=0) > 0.5 * more[0] or np.ptp(more[end:]) > 0.35 * more[0] + 4:
+        return 0
+    return end + 4 + 2 if end + 6 <= max(20, 0.9 * letter) else 0      # farther than that it is the drawing that changes
+
+
+def _cloud(image, out, letters, region):
+    """The cloud round glowing letters goes with them: grey rests of it stood round the English (2026-12-29)"""
+    from .tails import _letter
+    height, width = out.shape
+    x1, y1, x2, y2 = _box_of(region)
+    at = np.s_[max(0, y1 - 90):min(height, y2 + 90), max(0, x1 - 90):min(width, x2 + 90)]
+    own = np.zeros(out.shape, np.uint8)
+    cv2.fillPoly(own, [np.int32(p) for p in region.lines], 1)
+    own = (cv2.dilate(own[at], np.ones((9, 9), np.uint8)) > 0) & letters[at]
+    if own.sum() < 60:
+        return
+    gray = cv2.cvtColor(np.ascontiguousarray(image[at][..., :3]), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    reach = cloud_reach(gray, letters[at], own, _letter(getattr(region, "text", ""), (x1, y1, x2, y2)))
+    if reach:
+        region._mt_cloud = reach
+        out[at][cv2.distanceTransform((~own).astype(np.uint8), cv2.DIST_L2, 5) <= reach] = 255
 
 
 def _over_person(out, letters, region, regions, image):

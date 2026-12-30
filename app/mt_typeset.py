@@ -4279,6 +4279,12 @@ def typeset_page(img_rgb, regions, font_path, *,
                         area = (_ir[0] + _ox, _ir[1] + _oy, _ir[2] + _ox, _ir[3] + _oy)
                         r.own_box = _ob
                         r.own_paper = own_pm
+            # a heart between the words stays, and not under the English. The side is chosen by the room the Japanese had:
+            # with the air round it a narrow strip beside the heart won over the wide place below
+            _own = tuple(r.box)
+            _cut = clear_of(_own, r)
+            if tuple(_cut) != _own:
+                area = clear_of(tuple(w_ if c_ == o_ else c_ for w_, c_, o_ in zip(area, _cut, _own)), r)
         if getattr(r, "slot_box", None) and bshape is None:
             # a split speech keeps to where its Japanese was (the user's
             # boxes on page 11): its own group of columns, a little wider,
@@ -4871,7 +4877,8 @@ def typeset_page(img_rgb, regions, font_path, *,
             rects_ = [(px_ - measure(l_, font)[0] / 2.0, py_, px_ + measure(l_, font)[0] / 2.0, py_ + measure(l_, font)[1])
                       for l_, (px_, py_) in zip(lines, at_)]
             dx_, dy_ = mt_place.step_aside(gray_page, rects_, r.box, [q_ for k_, q_ in placed if k_ != idx] + [
-                b_ for j_, b_ in enumerate(boxes) if j_ != idx and not any(k_ == j_ for k_, _q in placed)], max(4, int(0.4 * size)))
+                b_ for j_, b_ in enumerate(boxes) if j_ != idx and not any(k_ == j_ for k_, _q in placed)]
+                + ([r.deco_box] if r.deco_box else []), max(4, int(0.4 * size)))      # nor onto a heart that stays
             if dx_ or dy_:
                 cx, y = cx + dx_, y + dy_
                 line_pos = [(px_ + dx_, py_ + dy_) for px_, py_ in line_pos] if line_pos else line_pos

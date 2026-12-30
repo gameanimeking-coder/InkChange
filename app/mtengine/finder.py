@@ -41,7 +41,7 @@ class Finder:
         if gone:
             raise FileNotFoundError("the text finder's files are missing in models\\judge: %s. Please install InkChange again, with its models." % ", ".join(gone))
         self.judge, self.log = eye.Judge(), log
-        self.loose_lines, self.faint_lines, self.over = [], [], []
+        self.loose_lines, self.faint_lines, self.over, self.cut = [], [], [], None
         self.next = None                             # gives the page after this one (rounds.py), or None
         self._ready = None                           # (its key, what was worked out for it ahead)
         self._side = ThreadPoolExecutor(1)
@@ -91,7 +91,10 @@ class Finder:
         return got[1]
 
     def rest(self):
-        """The book's pages are found: the judge's helper goes (1 GB on the card), all else stays for the next book"""
+        """The book's pages are found: the judge's helper goes (1 GB on the card) and the letter cutter (0.8 GB, back in a
+        second), all else stays for the next book"""
+        from . import cutter
+        cutter.let_go()
         twin, self.judge.twin = self.judge.twin, None
         if twin:
             twin.stop()
@@ -101,6 +104,8 @@ class Finder:
         self._side.shutdown(wait=True)
         self.judge.stop()
         eye.let_go()
+        from . import cutter
+        cutter.let_go()
 
     def _ahead(self):
         try:
@@ -118,7 +123,7 @@ class Finder:
         mt_bubbles.recall(rgb, found)
         self._look_ahead()
         main, aids = [q for q in got["lines"] if not q.aid], [q for q in got["lines"] if q.aid]
-        kept = eye.sort(self.judge, rgb, main, sure=lambda q: q.where == "bubble" and q["score"] > 3 and q["seen"] > 0, log=self.log, page=page)
+        kept = eye.sort(self.judge, rgb, main, sure=lambda q: q.where == "bubble" and q["score"] > 3 and q["seen"] > 0, log=self.log, page=page, cut=got.get("cut"))
         if os.environ.get("MT_AGAIN", "1") != "0":   # where the eyes still see writing, once more
             more = [q for q in texts.again(got, kept) if q["seen"] >= SEEN]       # scraps beside letters are only warm from them
             kept = kept + [q for q in eye.sort(self.judge, rgb, more, log=self.log, page=page) if q["letters"] >= 1]
@@ -127,7 +132,7 @@ class Finder:
         ids = {id(q) for q in kept}
         near = [q for q in main if id(q) not in ids and q.get("letters", -99) > NEAR]
         self.over = [(q.box, q["over"]) for q in kept if q.get("over") is not None]
-        self.loose_lines = []
+        self.loose_lines, self.cut = [], got.get("cut")
         self.faint_lines = [texts.for_reader(near, rgb.shape) for _ in faint]
         return texts.for_reader(kept, rgb.shape), self._letters(got["owner"], kept, aids, rgb)
 

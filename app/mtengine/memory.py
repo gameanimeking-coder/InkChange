@@ -181,6 +181,7 @@ class Page:
         self.units, self.whole, self.drawn, self.sounds = [], [], [], []
         self.again = {}                          # unit number -> its readings of the second look
         self.bubbles = None
+        self.cut = None                          # alone.py: the letters alone on white, packed
         self.over = []                           # finder.py: (box, {"person", "scenery"}) of writing outside bubbles
         self.regions = []
         self.written = []                        # written.py: (text, box) of the user's own watermark

@@ -72,7 +72,21 @@ def _unit_groups(units):
         # what stands side by side like two columns of one text stays together, wherever the gaps were cut
         for ids in group.groups(sorted(component), [(a, b) for p in parts for a in p for b in p if a < b]
                                 + [(a, b) for a, b in beside if a in component]):
-            yield sorted(ids)
+            yield from _chapters(units, sorted(ids))
+
+
+def _chapters(units, ids):
+    """A list of chapters is one entry each, not one speech: 第１話…第２話…第３話… came as one text (2026-12-29)"""
+    from .notices import is_chapter
+    heads = [i for i in ids if is_chapter(units[i].text)]
+    if len(heads) < 2:
+        yield ids
+        return
+    middle = lambda i: ((units[i].xyxy[0] + units[i].xyxy[2]) / 2, (units[i].xyxy[1] + units[i].xyxy[3]) / 2)
+    parts = {h: [] for h in heads}
+    for i in ids:
+        parts[i if i in parts else min(heads, key=lambda h: abs(middle(h)[0] - middle(i)[0]) + abs(middle(h)[1] - middle(i)[1]))].append(i)
+    yield from parts.values()
 
 
 def once(units, log=lambda s: None):
